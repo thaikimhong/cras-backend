@@ -1,0 +1,12 @@
+{
+  "name": "cars-be",
+  "author": "thai-bunhong",
+  "version": "1.0.0",
+  "description": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  }
+}
