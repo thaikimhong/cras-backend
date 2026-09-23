@@ -21,12 +21,15 @@ describe('Department API', () => {
   });
 
   afterAll(async () => {
-    await AppDataSource.getRepository(Department)
-      .createQueryBuilder()
-      .delete()
-      .where('name LIKE :prefix', { prefix: `${TEST_NAME_PREFIX}%` })
-      .execute();
-    await AppDataSource.destroy();
+    try {
+      await AppDataSource.getRepository(Department)
+        .createQueryBuilder()
+        .delete()
+        .where('name LIKE :prefix', { prefix: `${TEST_NAME_PREFIX}%` })
+        .execute();
+    } finally {
+      await AppDataSource.destroy();
+    }
   });
 
   it('rejects unauthenticated requests', async () => {

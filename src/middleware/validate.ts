@@ -5,7 +5,11 @@ import { BadRequestError } from '../utils/errors';
 
 export function validateBody<T extends object>(dtoClass: new () => T): RequestHandler {
   return (req, _res, next) => {
-    const instance = plainToInstance(dtoClass, req.body, { excludeExtraneousValues: false });
+    // A request with no body and no `Content-Type: application/json` header
+    // leaves req.body as `undefined` (express.json() only parses when that
+    // header is present) — pass that straight into class-validator and it
+    // throws instead of failing validation cleanly. Treat "no body" as "{}".
+    const instance = plainToInstance(dtoClass, req.body ?? {}, { excludeExtraneousValues: false });
 
     validate(instance, { whitelist: true, forbidNonWhitelisted: true })
       .then((errors) => {
