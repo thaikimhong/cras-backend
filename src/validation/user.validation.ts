@@ -17,7 +17,7 @@ export class CreateUserDto {
   username!: string;
 
   @IsString()
-  @MinLength(8)
+  @MinLength(6)
   password!: string;
 
   @IsString()
@@ -68,7 +68,7 @@ export class CreateUserDto {
 export class UpdateUserDto {
   @IsOptional()
   @IsString()
-  @MinLength(8)
+  @MinLength(6)
   password?: string;
 
   @IsOptional()

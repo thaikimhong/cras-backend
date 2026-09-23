@@ -74,6 +74,22 @@ export const swaggerSpec = {
         'Manually created appointment slots. Reads: any authenticated role. ' +
         'Writes: admin/receptionist only. No auto-generation — one request creates exactly one slot.',
     },
+    {
+      name: 'Bookings',
+      description:
+        'Patient bookings against an available time slot. Patients create/view/cancel their own; ' +
+        'admin/receptionist manage the full lifecycle (check-in, complete, no-show).',
+    },
+    {
+      name: 'Payments',
+      description:
+        'Payment records for bookings, recorded by staff (admin/receptionist). A patient sees their ' +
+        'own payment info nested inside their own booking detail instead of a dedicated endpoint.',
+    },
+    {
+      name: 'Reports',
+      description: 'MIS/reporting endpoints (admin only): occupancy, no-show rate, appointment trend, doctor-level stats.',
+    },
   ],
   components: {
     securitySchemes: {
@@ -498,6 +514,231 @@ export const swaggerSpec = {
           success: { type: 'boolean', example: true },
           message: { type: 'string' },
           data: { type: 'array', items: { $ref: '#/components/schemas/TimeSlotFull' } },
+        },
+      },
+      BookingFull: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', example: 'BK-000002' },
+          patient: {
+            type: 'object',
+            properties: {
+              id: { type: 'integer', example: 5 },
+              username: { type: 'string', example: 'mony' },
+              fullName: { type: 'string', example: 'Mony Heng' },
+            },
+          },
+          slot: {
+            type: 'object',
+            properties: {
+              id: { type: 'integer', example: 3 },
+              doctor: {
+                type: 'object',
+                properties: {
+                  id: { type: 'integer', example: 4 },
+                  fullName: { type: 'string', example: 'Dr. Dara Meak' },
+                },
+              },
+              department: {
+                type: 'object',
+                nullable: true,
+                properties: {
+                  id: { type: 'integer', example: 2 },
+                  name: { type: 'string', example: 'Dermatology' },
+                },
+              },
+              room: {
+                type: 'object',
+                properties: {
+                  id: { type: 'integer', example: 2 },
+                  roomNumber: { type: 'string', example: 'Room 102' },
+                },
+              },
+              branch: {
+                type: 'object',
+                properties: {
+                  id: { type: 'integer', example: 1 },
+                  name: { type: 'string', example: 'Kimhong Clinic' },
+                },
+              },
+              appointmentDate: { type: 'string', format: 'date', example: '2026-09-05' },
+              startTime: { type: 'string', example: '10:00:00' },
+              endTime: { type: 'string', example: '10:20:00' },
+            },
+          },
+          status: {
+            type: 'string',
+            example: 'confirmed',
+            enum: ['pending_payment', 'confirmed', 'arrived', 'completed', 'no_show', 'cancelled'],
+          },
+          complaintNotes: { type: 'string', nullable: true, example: 'Headache and fever' },
+          payment: {
+            type: 'object',
+            nullable: true,
+            properties: {
+              id: { type: 'integer', example: 1 },
+              paymentStatus: { type: 'string', example: 'paid', enum: ['unpaid', 'paid', 'refunded'] },
+              amount: { type: 'string', example: '15.00' },
+            },
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreateBookingRequest: {
+        type: 'object',
+        required: ['slotId'],
+        description:
+          'patientId, status, id, createdAt, and updatedAt are never accepted from the client. ' +
+          'patientId always comes from the authenticated JWT.',
+        properties: {
+          slotId: { type: 'integer', example: 3 },
+          complaintNotes: { type: 'string', example: 'Headache and fever' },
+        },
+      },
+      BookingResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: { $ref: '#/components/schemas/BookingFull' },
+        },
+      },
+      BookingListResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: { type: 'array', items: { $ref: '#/components/schemas/BookingFull' } },
+        },
+      },
+      PaymentFull: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer', example: 1 },
+          bookingId: { type: 'string', example: 'BK-000001' },
+          paymentMethod: { type: 'string', nullable: true, enum: ['cash', 'card', 'bank_transfer', 'qr'] },
+          amount: { type: 'string', example: '15.00' },
+          paymentStatus: { type: 'string', enum: ['unpaid', 'paid', 'refunded'], example: 'paid' },
+          transactionRef: { type: 'string', nullable: true, example: 'TRX-000001' },
+          description: { type: 'string', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreatePaymentRequest: {
+        type: 'object',
+        required: ['bookingId', 'amount'],
+        properties: {
+          bookingId: { type: 'string', example: 'BK-000001' },
+          amount: { type: 'number', format: 'float', example: 15.0 },
+          paymentMethod: { type: 'string', enum: ['cash', 'card', 'bank_transfer', 'qr'] },
+          paymentStatus: { type: 'string', enum: ['unpaid', 'paid', 'refunded'], default: 'unpaid' },
+          transactionRef: { type: 'string', example: 'TRX-000001' },
+          description: { type: 'string' },
+        },
+      },
+      UpdatePaymentRequest: {
+        type: 'object',
+        description: 'Cannot modify a refunded payment (terminal state).',
+        properties: {
+          amount: { type: 'number', format: 'float' },
+          paymentMethod: { type: 'string', enum: ['cash', 'card', 'bank_transfer', 'qr'] },
+          transactionRef: { type: 'string' },
+          description: { type: 'string' },
+        },
+      },
+      UpdatePaymentStatusRequest: {
+        type: 'object',
+        required: ['paymentStatus'],
+        description: 'Allowed transitions: unpaid → paid, paid → refunded. No other transition is permitted.',
+        properties: {
+          paymentStatus: { type: 'string', enum: ['unpaid', 'paid', 'refunded'] },
+        },
+      },
+      PaymentResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: { $ref: '#/components/schemas/PaymentFull' },
+        },
+      },
+      OccupancyReportResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: {
+            type: 'object',
+            properties: {
+              totalSlots: { type: 'integer', example: 40 },
+              occupiedSlots: { type: 'integer', example: 25 },
+              availableSlots: { type: 'integer', example: 12 },
+              occupancyRate: { type: 'number', example: 62.5 },
+            },
+          },
+        },
+      },
+      NoShowReportResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: {
+            type: 'object',
+            properties: {
+              totalAppointments: { type: 'integer', example: 50 },
+              noShowAppointments: { type: 'integer', example: 4 },
+              noShowRate: { type: 'number', example: 8.0 },
+            },
+          },
+        },
+      },
+      AppointmentTrendReportResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                period: { type: 'string', example: '2026-09' },
+                appointments: { type: 'integer', example: 120 },
+              },
+            },
+          },
+        },
+      },
+      DoctorReportResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                doctor: {
+                  type: 'object',
+                  properties: { id: { type: 'integer' }, fullName: { type: 'string', example: 'Dr. Dara Meak' } },
+                },
+                department: {
+                  type: 'object',
+                  nullable: true,
+                  properties: { id: { type: 'integer' }, name: { type: 'string', example: 'Dermatology' } },
+                },
+                totalSlots: { type: 'integer', example: 20 },
+                bookedSlots: { type: 'integer', example: 15 },
+                completedAppointments: { type: 'integer', example: 10 },
+                cancelledAppointments: { type: 'integer', example: 2 },
+                noShows: { type: 'integer', example: 3 },
+                occupancyRate: { type: 'number', example: 75.0 },
+              },
+            },
+          },
         },
       },
     },
@@ -1137,6 +1378,378 @@ export const swaggerSpec = {
           '403': { $ref: '#/components/responses/Forbidden' },
           '404': { $ref: '#/components/responses/NotFound' },
           '409': { $ref: '#/components/responses/Conflict' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/bookings': {
+      get: {
+        tags: ['Bookings'],
+        summary: 'List bookings (patient: own only; admin/receptionist: all, filterable by patientId)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: 'status',
+            in: 'query',
+            schema: {
+              type: 'string',
+              enum: ['pending_payment', 'confirmed', 'arrived', 'completed', 'no_show', 'cancelled'],
+            },
+          },
+          { name: 'patientId', in: 'query', description: 'Ignored for patients (forced to their own id).', schema: { type: 'integer' } },
+          { name: 'doctorId', in: 'query', schema: { type: 'integer' } },
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'appointmentDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Bookings retrieved',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingListResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+      post: {
+        tags: ['Bookings'],
+        summary: 'Create a booking (patient only)',
+        description:
+          'Concurrency-safe: locks the target slot row before re-checking its status inside a transaction, ' +
+          'so two simultaneous requests for the same slot cannot both succeed. Sets the slot to "booked" and ' +
+          'the new booking to "confirmed" (Phase 7 has no payment step, so pending_payment is skipped).',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateBookingRequest' } } },
+        },
+        responses: {
+          '201': {
+            description: 'Booking created',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': {
+            description: 'The selected time slot is no longer available',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/bookings/{id}': {
+      get: {
+        tags: ['Bookings'],
+        summary: 'Get a booking by id',
+        description: "A patient requesting another patient's booking id receives 404, not 403.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
+        responses: {
+          '200': {
+            description: 'Booking retrieved',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/bookings/{id}/cancel': {
+      put: {
+        tags: ['Bookings'],
+        summary: 'Cancel a booking (patient: own only; admin/receptionist: any)',
+        description: 'Sets the booking to "cancelled" and its time slot back to "available", transactionally.',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
+        responses: {
+          '200': {
+            description: 'Booking cancelled',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': {
+            description: 'Booking is not in a cancellable state',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/bookings/{id}/check-in': {
+      put: {
+        tags: ['Bookings'],
+        summary: 'Check in a booking: confirmed → arrived (admin/receptionist only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
+        responses: {
+          '200': {
+            description: 'Booking checked in',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': {
+            description: 'Booking is not in the "confirmed" state',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/bookings/{id}/complete': {
+      put: {
+        tags: ['Bookings'],
+        summary: 'Complete a booking: arrived → completed (admin/receptionist only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
+        responses: {
+          '200': {
+            description: 'Booking completed',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': {
+            description: 'Booking is not in the "arrived" state',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/bookings/{id}/no-show': {
+      put: {
+        tags: ['Bookings'],
+        summary: 'Mark a booking as no-show: confirmed → no_show (admin/receptionist only)',
+        description: 'The booking record is kept, never deleted — used later for capacity-loss reporting.',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
+        responses: {
+          '200': {
+            description: 'Booking marked as no-show',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': {
+            description: 'Booking is not in the "confirmed" state',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/payments': {
+      post: {
+        tags: ['Payments'],
+        summary: 'Record a payment for a booking (admin/receptionist only)',
+        description: 'One payment per booking (payments.bookingId is UNIQUE) — a second attempt returns 409.',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/CreatePaymentRequest' } } },
+        },
+        responses: {
+          '201': {
+            description: 'Payment created',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/PaymentResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': { $ref: '#/components/responses/Conflict' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/payments/{id}': {
+      get: {
+        tags: ['Payments'],
+        summary: 'Get a payment by id (admin/receptionist only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: {
+          '200': {
+            description: 'Payment retrieved',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/PaymentResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+      put: {
+        tags: ['Payments'],
+        summary: 'Update editable payment fields (admin/receptionist only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/UpdatePaymentRequest' } } },
+        },
+        responses: {
+          '200': {
+            description: 'Payment updated',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/PaymentResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': {
+            description: 'Payment is refunded and cannot be modified',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/payments/booking/{bookingId}': {
+      get: {
+        tags: ['Payments'],
+        summary: 'Get the payment for a booking (admin/receptionist only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
+        responses: {
+          '200': {
+            description: 'Payment retrieved',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/PaymentResponse' } } },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/payments/{id}/status': {
+      put: {
+        tags: ['Payments'],
+        summary: 'Change a payment status (admin/receptionist only)',
+        description: 'Allowed transitions: unpaid → paid, paid → refunded.',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/UpdatePaymentStatusRequest' } } },
+        },
+        responses: {
+          '200': {
+            description: 'Payment status updated',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/PaymentResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': { $ref: '#/components/responses/Conflict' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/reports/occupancy': {
+      get: {
+        tags: ['Reports'],
+        summary: 'Slot occupancy report (admin only)',
+        description: 'occupancyRate = occupied (booked+completed) / total slots matching the filters, × 100.',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'doctorId', in: 'query', schema: { type: 'integer' } },
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Occupancy report',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/OccupancyReportResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/reports/no-show': {
+      get: {
+        tags: ['Reports'],
+        summary: 'No-show rate report (admin only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'doctorId', in: 'query', schema: { type: 'integer' } },
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'No-show report',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/NoShowReportResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/reports/appointments/trend': {
+      get: {
+        tags: ['Reports'],
+        summary: 'Appointment volume trend, grouped by period (admin only)',
+        description: 'Grouped by the appointment date (time_slots.appointmentDate), not the booking creation date.',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'groupBy', in: 'query', schema: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'], default: 'monthly' } },
+          { name: 'doctorId', in: 'query', schema: { type: 'integer' } },
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Appointment trend report',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/AppointmentTrendReportResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/reports/doctors': {
+      get: {
+        tags: ['Reports'],
+        summary: 'Per-doctor appointment statistics (admin only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Doctor report',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/DoctorReportResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
           '500': { description: 'Unexpected server error' },
         },
       },

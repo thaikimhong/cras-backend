@@ -45,17 +45,20 @@ describe('Doctor API', () => {
   });
 
   afterAll(async () => {
-    await AppDataSource.getRepository(User)
-      .createQueryBuilder()
-      .delete()
-      .where('username LIKE :prefix', { prefix: `${TEST_PREFIX}%` })
-      .execute();
-    await AppDataSource.getRepository(Branch)
-      .createQueryBuilder()
-      .delete()
-      .where('id IN (:...ids)', { ids: [branchAId, branchBId] })
-      .execute();
-    await AppDataSource.destroy();
+    try {
+      await AppDataSource.getRepository(User)
+        .createQueryBuilder()
+        .delete()
+        .where('username LIKE :prefix', { prefix: `${TEST_PREFIX}%` })
+        .execute();
+      await AppDataSource.getRepository(Branch)
+        .createQueryBuilder()
+        .delete()
+        .where('id IN (:...ids)', { ids: [branchAId, branchBId] })
+        .execute();
+    } finally {
+      await AppDataSource.destroy();
+    }
   });
 
   // ---------- Authorization ----------

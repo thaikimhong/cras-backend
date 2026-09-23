@@ -14,7 +14,7 @@ import { Payment } from '../entities/payment.entity';
  * Development-only seed credential. Every seeded user shares this password
  * hash; never reuse it beyond local development.
  */
-const SEED_PASSWORD = 'Passw0rd!';
+const SEED_PASSWORD = '12345678';
 
 async function run(): Promise<void> {
   await AppDataSource.initialize();
@@ -56,9 +56,9 @@ async function run(): Promise<void> {
     ]);
 
     await manager.getRepository(User).save({
-      username: 'sothea',
+      username: 'admin',
       password: passwordHash,
-      fullName: 'Sothea',
+      fullName: 'Administrator',
       roleId: roleByName.admin.id,
       branchId: null,
       departmentId: null,

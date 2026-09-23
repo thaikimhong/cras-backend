@@ -37,17 +37,20 @@ describe('Room API', () => {
   });
 
   afterAll(async () => {
-    await AppDataSource.getRepository(Room)
-      .createQueryBuilder()
-      .delete()
-      .where('branchId IN (:...ids)', { ids: [branchAId, branchBId] })
-      .execute();
-    await AppDataSource.getRepository(Branch)
-      .createQueryBuilder()
-      .delete()
-      .where('id IN (:...ids)', { ids: [branchAId, branchBId] })
-      .execute();
-    await AppDataSource.destroy();
+    try {
+      await AppDataSource.getRepository(Room)
+        .createQueryBuilder()
+        .delete()
+        .where('branchId IN (:...ids)', { ids: [branchAId, branchBId] })
+        .execute();
+      await AppDataSource.getRepository(Branch)
+        .createQueryBuilder()
+        .delete()
+        .where('id IN (:...ids)', { ids: [branchAId, branchBId] })
+        .execute();
+    } finally {
+      await AppDataSource.destroy();
+    }
   });
 
   it('rejects unauthenticated requests', async () => {
