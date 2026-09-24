@@ -8,11 +8,11 @@ import { CreateRoomDto, UpdateRoomDto } from '../validation/room.validation';
 
 const router = Router();
 
-router.use('/rooms', authenticate, authorizeRoles('admin'));
+router.use('/rooms', authenticate);
 
-router.get('/rooms', asyncHandler(listRooms));
-router.get('/rooms/:id', asyncHandler(getRoom));
-router.post('/rooms', validateBody(CreateRoomDto), asyncHandler(createRoom));
-router.put('/rooms/:id', validateBody(UpdateRoomDto), asyncHandler(updateRoom));
+router.get('/rooms', authorizeRoles('admin', 'receptionist'), asyncHandler(listRooms));
+router.get('/rooms/:id', authorizeRoles('admin', 'receptionist'), asyncHandler(getRoom));
+router.post('/rooms', authorizeRoles('admin'), validateBody(CreateRoomDto), asyncHandler(createRoom));
+router.put('/rooms/:id', authorizeRoles('admin'), validateBody(UpdateRoomDto), asyncHandler(updateRoom));
 
 export default router;

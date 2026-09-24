@@ -1,7 +1,7 @@
 import { SelectQueryBuilder } from 'typeorm';
 import { AppDataSource } from '../config/data-source';
 import { TimeSlot } from '../entities/time-slot.entity';
-import { Booking } from '../entities/booking.entity';
+import { Booking, BOOKING_STATUSES, BookingStatus } from '../entities/booking.entity';
 import { BadRequestError } from '../utils/errors';
 
 const timeSlotRepository = AppDataSource.getRepository(TimeSlot);
@@ -62,13 +62,6 @@ export interface OccupancyReport {
   occupancyRate: number;
 }
 
-/**
- * "Occupied" = slots that were actually used (booked or completed).
- * "Total usable" here means every slot matching the filters, including
- * blocked/cancelled ones — a simple, defensible definition for an academic
- * project. If a narrower "usable capacity" definition (e.g. excluding
- * blocked slots) is wanted later, this is the one place to change it.
- */
 export async function getOccupancyReport(filters: ReportFilters): Promise<OccupancyReport> {
   const totalSlots = await buildSlotQuery(filters).getCount();
   const occupiedSlots = await buildSlotQuery(filters)
@@ -119,14 +112,8 @@ export interface TrendPoint {
   appointments: number;
 }
 
-/**
- * Grouped by the appointment's actual date (time_slots.appointmentDate), not
- * when the booking was created — "appointment volume for September" should
- * mean appointments happening in September, regardless of when they were
- * booked.
- */
 export async function getAppointmentTrendReport(filters: TrendFilters): Promise<TrendPoint[]> {
-  if (!(filters.groupBy in PERIOD_EXPRESSIONS)) {
+  if (!Object.hasOwn(PERIOD_EXPRESSIONS, filters.groupBy)) {
     throw new BadRequestError('groupBy must be one of: daily, weekly, monthly, yearly');
   }
 
@@ -152,6 +139,7 @@ export interface DoctorReportRow {
   department: { id: number; name: string } | null;
   totalSlots: number;
   bookedSlots: number;
+  totalAppointments: number;
   completedAppointments: number;
   cancelledAppointments: number;
   noShows: number;
@@ -179,6 +167,7 @@ export async function getDoctorReport(filters: DoctorReportFilters): Promise<Doc
     const bookedSlots = await buildSlotQuery(perDoctorFilter)
       .andWhere("slot.status IN ('booked', 'completed')")
       .getCount();
+    const totalAppointments = await buildBookingQuery(perDoctorFilter).getCount();
     const completedAppointments = await buildBookingQuery(perDoctorFilter)
       .andWhere("booking.status = 'completed'")
       .getCount();
@@ -192,6 +181,7 @@ export async function getDoctorReport(filters: DoctorReportFilters): Promise<Doc
       department: doctorRow.departmentId ? { id: doctorRow.departmentId, name: doctorRow.departmentName as string } : null,
       totalSlots,
       bookedSlots,
+      totalAppointments,
       completedAppointments,
       cancelledAppointments,
       noShows,
@@ -200,4 +190,94 @@ export async function getDoctorReport(filters: DoctorReportFilters): Promise<Doc
   }
 
   return rows;
+}
+
+export interface StatusSummaryReport {
+  totalAppointments: number;
+  byStatus: Record<BookingStatus, number>;
+}
+
+export async function getStatusSummaryReport(filters: ReportFilters): Promise<StatusSummaryReport> {
+  const rows = await buildBookingQuery(filters)
+    .select('booking.status', 'status')
+    .addSelect('COUNT(*)', 'count')
+    .groupBy('booking.status')
+    .getRawMany<{ status: BookingStatus; count: string }>();
+
+  const byStatus = Object.fromEntries(BOOKING_STATUSES.map((status) => [status, 0])) as Record<BookingStatus, number>;
+  for (const row of rows) {
+    byStatus[row.status] = Number(row.count);
+  }
+
+  return {
+    totalAppointments: Object.values(byStatus).reduce((sum, count) => sum + count, 0),
+    byStatus,
+  };
+}
+
+export interface DepartmentReportRow {
+  department: { id: number; name: string };
+  totalSlots: number;
+  bookedSlots: number;
+  totalAppointments: number;
+  completedAppointments: number;
+  cancelledAppointments: number;
+  noShows: number;
+  occupancyRate: number;
+}
+
+/**
+ * Department workload. A slot/booking belongs to the department of the
+ * slot's doctor. Two grouped queries (slots, bookings), merged by department
+ * — conditional SUM(CASE ...) does the per-status counting inside MySQL.
+ */
+export async function getDepartmentReport(filters: DoctorReportFilters): Promise<DepartmentReportRow[]> {
+  const scope: ReportFilters = { departmentId: filters.departmentId, fromDate: filters.fromDate, toDate: filters.toDate };
+
+  const slotRows = await buildSlotQuery(scope)
+    .innerJoin('doctor.department', 'department')
+    .select('department.id', 'departmentId')
+    .addSelect('department.name', 'departmentName')
+    .addSelect('COUNT(*)', 'totalSlots')
+    .addSelect("SUM(CASE WHEN slot.status IN ('booked', 'completed') THEN 1 ELSE 0 END)", 'bookedSlots')
+    .groupBy('department.id')
+    .addGroupBy('department.name')
+    .orderBy('department.id', 'ASC')
+    .getRawMany<{ departmentId: number; departmentName: string; totalSlots: string; bookedSlots: string }>();
+
+  const bookingRows = await buildBookingQuery(scope)
+    .innerJoin('doctor.department', 'department')
+    .select('department.id', 'departmentId')
+    .addSelect('COUNT(*)', 'totalAppointments')
+    .addSelect("SUM(CASE WHEN booking.status = 'completed' THEN 1 ELSE 0 END)", 'completedAppointments')
+    .addSelect("SUM(CASE WHEN booking.status = 'cancelled' THEN 1 ELSE 0 END)", 'cancelledAppointments')
+    .addSelect("SUM(CASE WHEN booking.status = 'no_show' THEN 1 ELSE 0 END)", 'noShows')
+    .groupBy('department.id')
+    .getRawMany<{
+      departmentId: number;
+      totalAppointments: string;
+      completedAppointments: string;
+      cancelledAppointments: string;
+      noShows: string;
+    }>();
+
+  const bookingsByDepartment = new Map(bookingRows.map((row) => [Number(row.departmentId), row]));
+
+  // Every booking has a slot, so any department with bookings also has slot
+  // rows — iterating slot rows covers every department with activity.
+  return slotRows.map((slotRow) => {
+    const bookings = bookingsByDepartment.get(Number(slotRow.departmentId));
+    const totalSlots = Number(slotRow.totalSlots);
+    const bookedSlots = Number(slotRow.bookedSlots);
+    return {
+      department: { id: Number(slotRow.departmentId), name: slotRow.departmentName },
+      totalSlots,
+      bookedSlots,
+      totalAppointments: Number(bookings?.totalAppointments ?? 0),
+      completedAppointments: Number(bookings?.completedAppointments ?? 0),
+      cancelledAppointments: Number(bookings?.cancelledAppointments ?? 0),
+      noShows: Number(bookings?.noShows ?? 0),
+      occupancyRate: totalSlots > 0 ? round2((bookedSlots / totalSlots) * 100) : 0,
+    };
+  });
 }

@@ -58,12 +58,6 @@ async function toSafeTimeSlot(id: number): Promise<SafeTimeSlot> {
   };
 }
 
-/**
- * Only compares slots for the same doctor + date. The overlap condition is
- * existing.startTime < new.endTime AND existing.endTime > new.startTime,
- * evaluated directly in SQL so MySQL's native TIME comparison is used
- * instead of re-implementing it in JS.
- */
 async function assertNoDoctorOverlap(
   doctorId: number,
   appointmentDate: string,
@@ -106,24 +100,17 @@ async function assertNoRoomOverlap(
   }
 }
 
-/**
- * Validates doctor + room references for a slot: both must exist (404 via
- * the existing Phase 4/5 services — reused rather than re-implemented),
- * the doctor must be active, and they must share a branch. Returns the two
- * loaded resources so callers can pull ids off them without re-querying.
- */
 async function validateDoctorAndRoom(doctorId: number, roomId: number) {
-  const doctor = await doctorService.getDoctorById(doctorId); // 404 if missing or not a doctor
+  const doctor = await doctorService.getDoctorById(doctorId);
   if (!doctor.isActive) {
     throw new BadRequestError('Doctor is not active.');
   }
 
-  const room = await roomService.getRoomById(roomId); // 404 if missing
+  const room = await roomService.getRoomById(roomId);
 
   if (doctor.branch.id !== room.branch.id) {
     throw new BadRequestError('Doctor and room must belong to the same branch.');
   }
-
   return { doctor, room };
 }
 
@@ -202,8 +189,6 @@ export async function createTimeSlot(dto: CreateTimeSlotDto, createdByUserId: nu
     startTime: dto.startTime,
     endTime: dto.endTime,
     description: dto.description ?? null,
-    // status is intentionally left unset — the column default ('available')
-    // applies. Booking/locking status transitions belong to Phase 7.
   });
 
   const saved = await timeSlotRepository.save(slot);
@@ -211,11 +196,6 @@ export async function createTimeSlot(dto: CreateTimeSlotDto, createdByUserId: nu
 }
 
 export async function updateTimeSlot(id: number, dto: UpdateTimeSlotDto): Promise<SafeTimeSlot> {
-  // Deliberately not loading doctor/room/createdByUser relations here:
-  // TypeORM derives each FK from an attached relation object on save() when
-  // one is loaded, which would silently clobber a scalar-only reassignment
-  // (the exact bug fixed in user.service.ts during the Phase 3 hardening
-  // pass, and the same reason room.service.ts avoids it too).
   const slot = await timeSlotRepository.findOne({ where: { id } });
   if (!slot) {
     throw new NotFoundError('Time slot not found');
@@ -229,11 +209,6 @@ export async function updateTimeSlot(id: number, dto: UpdateTimeSlotDto): Promis
     dto.endTime !== undefined;
 
   if (changesSchedulingFields) {
-    // Full booked-slot lifecycle rules (rescheduling with patient notice,
-    // etc.) belong to Phase 7. This is a conservative guard only: once a
-    // booking is attached to a slot, its doctor/room/date/time can no
-    // longer move out from under that booking. A plain description edit is
-    // still allowed even on a booked slot.
     const hasBooking = await bookingRepository.exists({ where: { slotId: id } });
     if (hasBooking) {
       throw new ConflictError('Cannot change doctor, room, date, or time on a time slot that already has a booking.');
@@ -246,8 +221,6 @@ export async function updateTimeSlot(id: number, dto: UpdateTimeSlotDto): Promis
   const nextStart = dto.startTime !== undefined ? dto.startTime : slot.startTime;
   const nextEnd = dto.endTime !== undefined ? dto.endTime : slot.endTime;
 
-  // Same validations as creation, run against the resulting (post-update)
-  // values — not just the fields that changed.
   await validateDoctorAndRoom(nextDoctorId, nextRoomId);
   assertValidTimeRange(nextStart, nextEnd);
   await assertNoDoctorOverlap(nextDoctorId, nextDate, nextStart, nextEnd, id);
@@ -266,15 +239,6 @@ export async function updateTimeSlot(id: number, dto: UpdateTimeSlotDto): Promis
   return getTimeSlotById(id);
 }
 
-/**
- * The application-level booking pre-check below is the primary guard, but
- * it is not airtight against a concurrent booking insert (Phase 7 doesn't
- * exist yet, so that race isn't reachable today). `bookings.slotId` has a
- * real FK with ON DELETE RESTRICT as a database-level backstop; this
- * translates that FK violation into the project's normal 409 response
- * instead of leaking a raw SQL error, the same pattern room.service.ts uses
- * for its UNIQUE constraint.
- */
 function translateForeignKeyError(error: unknown): never {
   const isRestrictedByChildRow =
     error instanceof QueryFailedError &&

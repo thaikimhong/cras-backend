@@ -4,11 +4,6 @@ import { UnauthorizedError } from '../utils/errors';
 
 const BEARER_PREFIX = 'Bearer ';
 
-/**
- * Verifies the JWT signature/expiry and trusts its payload as-is — no
- * database lookup here by design (see JwtPayload's doc comment in
- * utils/jwt.ts for the role-staleness trade-off this implies).
- */
 export const authenticate: RequestHandler = (req, _res, next) => {
   const header = req.headers.authorization;
   if (!header || !header.startsWith(BEARER_PREFIX)) {

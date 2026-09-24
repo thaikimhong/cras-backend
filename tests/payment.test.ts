@@ -7,7 +7,7 @@ import { Room } from '../src/entities/room.entity';
 import { TimeSlot } from '../src/entities/time-slot.entity';
 import { Booking } from '../src/entities/booking.entity';
 import { Payment } from '../src/entities/payment.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const PAYMENTS_API = '/api/v1/payments';
 const BOOKINGS_API = '/api/v1/bookings';
@@ -53,7 +53,7 @@ describe('Payment API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     receptionistToken = await loginAs('bopha');
     doctorToken = await loginAs('dr.visal');
     patientToken = await loginAs('mony');
@@ -310,5 +310,65 @@ describe('Payment API', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ amount: 99 });
     expect(editAfterRefund.status).toBe(409);
+  });
+
+  it('rejects a zero or negative amount (400)', async () => {
+    const bookingId = await createTempBooking('11:00', '11:20');
+    for (const amount of [0, -5]) {
+      const res = await request(app)
+        .post(PAYMENTS_API)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ bookingId, amount });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('rejects an invalid paymentStatus (400)', async () => {
+    const bookingId = await createTempBooking('11:20', '11:40');
+    const res = await request(app)
+      .post(PAYMENTS_API)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ bookingId, amount: 10, paymentStatus: 'pending' });
+    expect(res.status).toBe(400);
+  });
+
+  it('does not change the booking status when a payment is created and paid', async () => {
+    const bookingId = await createTempBooking('11:40', '12:00');
+    const created = await request(app)
+      .post(PAYMENTS_API)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ bookingId, amount: 10 });
+    createdPaymentIds.push(created.body.data.id);
+    await request(app)
+      .put(`${PAYMENTS_API}/${created.body.data.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ paymentStatus: 'paid' });
+
+    const booking = await request(app).get(`${BOOKINGS_API}/${bookingId}`).set('Authorization', `Bearer ${adminToken}`);
+    expect(booking.body.data.status).toBe('confirmed');
+    expect(booking.body.data.payment.paymentStatus).toBe('paid');
+  });
+
+  it('lists payments for staff, filterable by status', async () => {
+    const all = await request(app).get(PAYMENTS_API).set('Authorization', `Bearer ${receptionistToken}`);
+    expect(all.status).toBe(200);
+    expect(all.body.data.some((p: { bookingId: string }) => p.bookingId === 'BK-000001')).toBe(true);
+
+    const paid = await request(app)
+      .get(`${PAYMENTS_API}?paymentStatus=paid`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(paid.status).toBe(200);
+    expect(paid.body.data.length).toBeGreaterThan(0);
+    expect(paid.body.data.every((p: { paymentStatus: string }) => p.paymentStatus === 'paid')).toBe(true);
+  });
+
+  it('rejects an invalid list filter (400) and forbids patients from listing payments (403)', async () => {
+    const bad = await request(app)
+      .get(`${PAYMENTS_API}?paymentStatus=pending`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(bad.status).toBe(400);
+
+    const patient = await request(app).get(PAYMENTS_API).set('Authorization', `Bearer ${patientToken}`);
+    expect(patient.status).toBe(403);
   });
 });

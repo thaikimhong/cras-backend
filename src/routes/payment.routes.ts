@@ -3,6 +3,7 @@ import {
   createPayment,
   getPayment,
   getPaymentByBooking,
+  listPayments,
   updatePayment,
   updatePaymentStatus,
 } from '../controllers/payment.controller';
@@ -14,11 +15,9 @@ import { CreatePaymentDto, UpdatePaymentDto, UpdatePaymentStatusDto } from '../v
 
 const router = Router();
 
-// Payments are recorded by staff, not self-reported by patients — a patient
-// sees their own payment info nested inside their own booking detail
-// instead (GET /bookings/:id), rather than through a separate endpoint here.
 router.use('/payments', authenticate, authorizeRoles('admin', 'receptionist'));
 
+router.get('/payments', asyncHandler(listPayments));
 router.post('/payments', validateBody(CreatePaymentDto), asyncHandler(createPayment));
 router.get('/payments/:id', asyncHandler(getPayment));
 router.get('/payments/booking/:bookingId', asyncHandler(getPaymentByBooking));

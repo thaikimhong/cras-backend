@@ -2,7 +2,7 @@ import request from 'supertest';
 import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
 import { Branch } from '../src/entities/branch.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const API = '/api/v1/branches';
 const TEST_NAME_PREFIX = 'e2e-branch-';
@@ -16,7 +16,7 @@ describe('Branch API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     patientToken = await loginAs('mony');
   });
 

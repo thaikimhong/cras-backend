@@ -6,7 +6,7 @@ import { Branch } from '../src/entities/branch.entity';
 import { Room } from '../src/entities/room.entity';
 import { TimeSlot } from '../src/entities/time-slot.entity';
 import { Booking } from '../src/entities/booking.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const SLOTS_API = '/api/v1/time-slots';
 const BRANCHES_API = '/api/v1/branches';
@@ -56,7 +56,7 @@ describe('Time Slot API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     receptionistToken = await loginAs('bopha');
     doctorToken = await loginAs('dr.visal');
     patientToken = await loginAs('mony');
@@ -560,5 +560,12 @@ describe('Time Slot API', () => {
       ],
     });
     expect(shouldNotExist.length).toBe(0);
+  });
+
+  it('list: invalid filters return 400, not 500', async () => {
+    for (const query of ['appointmentDate=garbage', 'fromDate=2026-02-30', 'doctorId=abc', 'status=locked']) {
+      const res = await request(app).get(`${SLOTS_API}?${query}`).set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(400);
+    }
   });
 });

@@ -76,23 +76,15 @@ async function getSafeBookingById(manager: EntityManager, id: string): Promise<S
   return mapBookingToSafe(booking);
 }
 
-/**
- * A patient targeting another patient's booking gets the same 404 as a
- * genuinely nonexistent booking — this must never distinguish "not yours"
- * from "doesn't exist," or it leaks which booking ids are real.
- */
 function assertOwnership(booking: Booking, requester: Requester): void {
   if (requester.role === 'patient' && booking.patientId !== requester.id) {
     throw new NotFoundError('Booking not found');
   }
+  if (requester.role === 'doctor' && booking.slot?.doctorId !== requester.id) {
+    throw new NotFoundError('Booking not found');
+  }
 }
 
-/**
- * Locks the current max booking id (`SELECT ... FOR UPDATE`) to serialize id
- * generation across concurrent booking creations — the same "lock the
- * contended row so concurrent transactions queue instead of racing" pattern
- * already used for the last-active-admin check in user.service.ts.
- */
 async function generateBookingId(manager: EntityManager): Promise<string> {
   const rows = await manager
     .createQueryBuilder(Booking, 'b')
@@ -122,19 +114,42 @@ function assertTransition(current: BookingStatus, target: BookingStatus): void {
   }
 }
 
-/**
- * ONE TIME SLOT = ONE ACTIVE BOOKING, enforced by locking the slot row
- * (`SELECT ... FOR UPDATE`) BEFORE re-checking its status. Two concurrent
- * requests for the same slot both try to acquire this lock; only one
- * proceeds at a time, and whichever runs second sees the first request's
- * committed 'booked' status and is correctly rejected — not a race, an
- * actual serialization point. The database's UNIQUE(slotId) constraint on
- * `bookings` is a final backstop, not the primary mechanism.
- */
-export async function createBooking(dto: CreateBookingDto, patientId: number): Promise<SafeBooking> {
+async function resolveBookingPatient(
+  manager: EntityManager,
+  dto: CreateBookingDto,
+  requester: Requester,
+): Promise<number> {
+  if (requester.role === 'patient') {
+    if (dto.patientId !== undefined) {
+      throw new BadRequestError('patientId cannot be specified when booking for yourself');
+    }
+    return requester.id;
+  }
+
+  if (dto.patientId === undefined) {
+    throw new BadRequestError('patientId is required when staff create a booking on behalf of a patient');
+  }
+
+  const patient = await manager.getRepository(User).findOne({
+    where: { id: dto.patientId },
+    relations: { role: true },
+  });
+
+  if (!patient || patient.role.name !== 'patient') {
+    throw new NotFoundError('Patient not found');
+  }
+  if (!patient.isActive) {
+    throw new BadRequestError('Patient account is not active');
+  }
+  return patient.id;
+}
+
+export async function createBooking(dto: CreateBookingDto, requester: Requester): Promise<SafeBooking> {
   return AppDataSource.transaction(async (manager) => {
     const timeSlotRepo = manager.getRepository(TimeSlot);
     const bookingRepo = manager.getRepository(Booking);
+
+    const patientId = await resolveBookingPatient(manager, dto, requester);
 
     const slot = await timeSlotRepo.findOne({
       where: { id: dto.slotId },
@@ -159,13 +174,10 @@ export async function createBooking(dto: CreateBookingDto, patientId: number): P
       id,
       patientId,
       slotId: slot.id,
-      status: 'confirmed', // see booking.service.ts module doc: Phase 7 has no payment step
+      status: 'confirmed',
       complaintNotes: dto.complaintNotes ?? null,
     });
 
-    // slot is loaded here purely for its own scalar `status` column — no
-    // relation object is attached to it, so mutating slot.status directly
-    // carries none of the FK-relation risk documented elsewhere in this file.
     slot.status = 'booked';
 
     await bookingRepo.save(booking);
@@ -196,11 +208,13 @@ export async function listBookings(requester: Requester, query: ListBookingsQuer
     .orderBy('booking.createdAt', 'DESC');
 
   if (requester.role === 'patient') {
-    // A patient can only ever see their own bookings — any patientId query
-    // parameter they send is ignored, not honored.
     qb.andWhere('booking.patientId = :patientId', { patientId: requester.id });
   } else if (query.patientId !== undefined) {
     qb.andWhere('booking.patientId = :patientId', { patientId: query.patientId });
+  }
+
+  if (requester.role === 'doctor') {
+    qb.andWhere('slot.doctorId = :ownDoctorId', { ownDoctorId: requester.id });
   }
 
   if (query.status !== undefined) {
@@ -249,7 +263,6 @@ export async function cancelBooking(id: string, requester: Requester): Promise<S
       lock: { mode: 'pessimistic_write' },
     });
     if (!slot) {
-      // Defensive only: the FK guarantees a booking's slot always exists.
       throw new Error('Associated time slot is missing');
     }
 

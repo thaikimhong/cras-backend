@@ -1,7 +1,7 @@
 import request from 'supertest';
 import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const REPORTS_API = '/api/v1/reports';
 
@@ -22,7 +22,7 @@ describe('Report API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     receptionistToken = await loginAs('bopha');
     doctorToken = await loginAs('dr.visal');
     patientToken = await loginAs('mony');
@@ -112,5 +112,69 @@ describe('Report API', () => {
     expect(drVisalRow.cancelledAppointments).toBe(0);
     expect(drVisalRow.noShows).toBe(0);
     expect(drVisalRow.occupancyRate).toBe(50);
+    expect(drVisalRow.totalAppointments).toBe(1);
+  });
+
+  it('counts bookings per status for dr.visal on 2026-09-05 (1 confirmed, every other status 0)', async () => {
+    const res = await request(app)
+      .get(`${REPORTS_API}/appointments/status-summary`)
+      .query({ doctorId: 3, fromDate: '2026-09-05', toDate: '2026-09-05' })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      totalAppointments: 1,
+      byStatus: { pending_payment: 0, confirmed: 1, arrived: 0, completed: 0, no_show: 0, cancelled: 0 },
+    });
+  });
+
+  it('computes department workload for General Medicine on 2026-09-05', async () => {
+    const res = await request(app)
+      .get(`${REPORTS_API}/departments`)
+      .query({ departmentId: 1, fromDate: '2026-09-05', toDate: '2026-09-05' })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([
+      {
+        department: { id: 1, name: 'General Medicine' },
+        totalSlots: 2,
+        bookedSlots: 1,
+        totalAppointments: 1,
+        completedAppointments: 0,
+        cancelledAppointments: 0,
+        noShows: 0,
+        occupancyRate: 50,
+      },
+    ]);
+  });
+
+  it('returns zeros / empty lists for a date range with no data', async () => {
+    const range = { fromDate: '2000-01-01', toDate: '2000-01-31' };
+    const get = (path: string) =>
+      request(app).get(`${REPORTS_API}/${path}`).query(range).set('Authorization', `Bearer ${adminToken}`);
+
+    expect((await get('occupancy')).body.data).toEqual({
+      totalSlots: 0,
+      occupiedSlots: 0,
+      availableSlots: 0,
+      occupancyRate: 0,
+    });
+    expect((await get('no-show')).body.data).toEqual({ totalAppointments: 0, noShowAppointments: 0, noShowRate: 0 });
+    expect((await get('appointments/trend')).body.data).toEqual([]);
+    expect((await get('appointments/status-summary')).body.data.totalAppointments).toBe(0);
+    expect((await get('doctors')).body.data).toEqual([]);
+    expect((await get('departments')).body.data).toEqual([]);
+  });
+
+  it('rejects invalid query values with 400, not 500', async () => {
+    for (const query of [
+      'occupancy?fromDate=garbage',
+      'no-show?toDate=2026-13-45',
+      'occupancy?doctorId=abc',
+      'appointments/trend?groupBy=constructor',
+      'departments?departmentId=1.5',
+    ]) {
+      const res = await request(app).get(`${REPORTS_API}/${query}`).set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(400);
+    }
   });
 });

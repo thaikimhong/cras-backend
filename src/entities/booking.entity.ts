@@ -13,13 +13,8 @@ import { User } from './user.entity';
 import { TimeSlot } from './time-slot.entity';
 import { Payment } from './payment.entity';
 
-export type BookingStatus =
-  | 'pending_payment'
-  | 'confirmed'
-  | 'arrived'
-  | 'completed'
-  | 'no_show'
-  | 'cancelled';
+export const BOOKING_STATUSES = ['pending_payment', 'confirmed', 'arrived', 'completed', 'no_show', 'cancelled'] as const;
+export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
 @Entity({ name: 'bookings' })
 @Index('idx_bookings_patient', ['patientId'])
@@ -39,23 +34,10 @@ export class Booking {
   @Column({ type: 'int' })
   slotId!: number;
 
-  // onUpdate is RESTRICT, not CASCADE: MySQL disallows ON UPDATE CASCADE on a
-  // column that a STORED generated column depends on (slotId feeds
-  // activeSlotId below). Has no practical effect — time_slots.id is an
-  // auto-increment PK the application never updates.
   @OneToOne(() => TimeSlot, (timeSlot) => timeSlot.booking, { onDelete: 'RESTRICT', onUpdate: 'RESTRICT' })
   @JoinColumn({ name: 'slotId' })
   slot!: TimeSlot;
 
-  /**
-   * DB-generated (STORED, `GENERATED ALWAYS AS`): equals slotId while the
-   * booking is active (pending_payment/confirmed/arrived), NULL otherwise.
-   * A UNIQUE index on this column — not on slotId directly — is what
-   * actually enforces "at most one ACTIVE booking per slot": MySQL treats
-   * multiple NULLs as distinct, so historical cancelled/no_show/completed
-   * bookings never collide with each other or with a new active booking.
-   * Never read or written directly by application code.
-   */
   @Column({ type: 'int', nullable: true, insert: false, update: false, select: false })
   activeSlotId!: number | null;
 

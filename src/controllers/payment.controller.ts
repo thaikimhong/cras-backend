@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import * as paymentService from '../services/payment.service';
 import { success } from '../utils/api-response';
 import { BadRequestError } from '../utils/errors';
+import { optionalEnumQuery } from '../utils/query';
+import { PAYMENT_METHODS, PAYMENT_STATUSES } from '../entities/payment.entity';
 import { CreatePaymentDto, UpdatePaymentDto, UpdatePaymentStatusDto } from '../validation/payment.validation';
 
 function parseIdParam(raw: string | string[]): number {
@@ -25,6 +27,14 @@ export async function createPayment(req: Request, res: Response) {
   const dto = req.body as CreatePaymentDto;
   const payment = await paymentService.createPayment(dto);
   res.status(201).json(success('Payment created', payment));
+}
+
+export async function listPayments(req: Request, res: Response) {
+  const payments = await paymentService.listPayments({
+    paymentStatus: optionalEnumQuery(req.query.paymentStatus, 'paymentStatus', PAYMENT_STATUSES),
+    paymentMethod: optionalEnumQuery(req.query.paymentMethod, 'paymentMethod', PAYMENT_METHODS),
+  });
+  res.status(200).json(success('Payments retrieved', payments));
 }
 
 export async function getPayment(req: Request, res: Response) {

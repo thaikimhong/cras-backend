@@ -2,7 +2,7 @@ import request from 'supertest';
 import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
 import { Department } from '../src/entities/department.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const API = '/api/v1/departments';
 const TEST_NAME_PREFIX = 'e2e-dept-';
@@ -16,7 +16,7 @@ describe('Department API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     doctorToken = await loginAs('dr.visal');
   });
 

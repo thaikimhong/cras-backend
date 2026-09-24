@@ -6,7 +6,7 @@ import { Branch } from '../src/entities/branch.entity';
 import { Room } from '../src/entities/room.entity';
 import { TimeSlot } from '../src/entities/time-slot.entity';
 import { Booking } from '../src/entities/booking.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const BOOKINGS_API = '/api/v1/bookings';
 const SLOTS_API = '/api/v1/time-slots';
@@ -55,7 +55,7 @@ describe('Booking API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     receptionistToken = await loginAs('bopha');
     doctorToken = await loginAs('dr.visal');
     patient1Token = await loginAs('mony');
@@ -141,10 +141,47 @@ describe('Booking API', () => {
     expect(res.status).toBe(403);
   });
 
-  it('forbids an admin from creating a booking (patient-only action)', async () => {
-    const slotId = await createTempSlot('08:40', '09:00');
-    const res = await bookSlot(slotId, adminToken);
-    expect(res.status).toBe(403);
+  // ---------- Staff booking on behalf of a patient (e.g. phone call to the counter) ----------
+
+  async function staffBook(token: string, body: Record<string, unknown>) {
+    const res = await request(app).post(BOOKINGS_API).set('Authorization', `Bearer ${token}`).send(body);
+    if (res.status === 201) {
+      createdBookingIds.push(res.body.data.id);
+    }
+    return res;
+  }
+
+  it('allows an admin to create a booking on behalf of a patient', async () => {
+    const slotId = await createTempSlot('08:00', '08:20', '2026-11-02');
+    const res = await staffBook(adminToken, { slotId, patientId: 5, complaintNotes: 'Phone booking' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.patient.username).toBe('mony');
+    expect(res.body.data.status).toBe('confirmed');
+  });
+
+  it('allows a receptionist to create a booking on behalf of a patient', async () => {
+    const slotId = await createTempSlot('08:20', '08:40', '2026-11-02');
+    const res = await staffBook(receptionistToken, { slotId, patientId: 6 });
+    expect(res.status).toBe(201);
+    expect(res.body.data.patient.username).toBe('sophea');
+  });
+
+  it('rejects a staff booking without patientId (400)', async () => {
+    const slotId = await createTempSlot('08:40', '09:00', '2026-11-02');
+    const res = await staffBook(receptionistToken, { slotId });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects a staff booking whose patientId is not a patient (404, doctor id)', async () => {
+    const slotId = await createTempSlot('09:00', '09:20', '2026-11-02');
+    const res = await staffBook(adminToken, { slotId, patientId: 3 });
+    expect(res.status).toBe(404);
+  });
+
+  it('rejects a staff booking for a nonexistent patient (404)', async () => {
+    const slotId = await createTempSlot('09:20', '09:40', '2026-11-02');
+    const res = await staffBook(adminToken, { slotId, patientId: 999999 });
+    expect(res.status).toBe(404);
   });
 
   it('allows admin and receptionist to list bookings', async () => {
@@ -215,7 +252,7 @@ describe('Booking API', () => {
     expect(res.status).toBe(400);
   });
 
-  it('rejects a client-supplied patientId field (400, unknown field)', async () => {
+  it('rejects a patient sending patientId — patients can only book for themselves (400)', async () => {
     const slotId = await createTempSlot('10:40', '11:00');
     const res = await request(app)
       .post(BOOKINGS_API)
@@ -391,5 +428,178 @@ describe('Booking API', () => {
 
     const slot = await AppDataSource.getRepository(TimeSlot).findOne({ where: { id: slotId } });
     expect(slot?.status).toBe('booked');
+  });
+
+  // ---------- Lifecycle edge cases (check-in / complete / no-show) ----------
+
+  const EDGE_DATE = '2026-11-03';
+
+  async function freshBooking(startTime: string, endTime: string, token = patient1Token): Promise<string> {
+    const slotId = await createTempSlot(startTime, endTime, EDGE_DATE);
+    const res = await bookSlot(slotId, token);
+    expect(res.status).toBe(201);
+    return res.body.data.id as string;
+  }
+
+  function lifecycle(id: string, action: 'check-in' | 'complete' | 'no-show' | 'cancel', token = adminToken) {
+    return request(app).put(`${BOOKINGS_API}/${id}/${action}`).set('Authorization', `Bearer ${token}`);
+  }
+
+  it('check-in: rejects an unauthenticated request (401)', async () => {
+    const id = await freshBooking('08:00', '08:20');
+    const res = await request(app).put(`${BOOKINGS_API}/${id}/check-in`);
+    expect(res.status).toBe(401);
+  });
+
+  it('check-in: returns 404 for a nonexistent booking', async () => {
+    const res = await lifecycle('BK-999999', 'check-in');
+    expect(res.status).toBe(404);
+  });
+
+  it('check-in: a receptionist checks in a confirmed booking, and a repeat check-in is rejected (409)', async () => {
+    const id = await freshBooking('08:20', '08:40');
+    const first = await lifecycle(id, 'check-in', receptionistToken);
+    expect(first.status).toBe(200);
+    expect(first.body.data.status).toBe('arrived');
+
+    const repeat = await lifecycle(id, 'check-in', receptionistToken);
+    expect(repeat.status).toBe(409);
+  });
+
+  it('check-in: a no-show booking cannot be checked in (409)', async () => {
+    const id = await freshBooking('08:40', '09:00');
+    expect((await lifecycle(id, 'no-show')).status).toBe(200);
+    expect((await lifecycle(id, 'check-in')).status).toBe(409);
+  });
+
+  it('complete: a confirmed booking that never arrived cannot be completed (409)', async () => {
+    const id = await freshBooking('09:00', '09:20');
+    expect((await lifecycle(id, 'complete')).status).toBe(409);
+  });
+
+  it('complete: a receptionist completes an arrived booking, and a repeat completion is rejected (409)', async () => {
+    const id = await freshBooking('09:20', '09:40');
+    expect((await lifecycle(id, 'check-in', receptionistToken)).status).toBe(200);
+    const done = await lifecycle(id, 'complete', receptionistToken);
+    expect(done.status).toBe(200);
+    expect(done.body.data.status).toBe('completed');
+    expect((await lifecycle(id, 'complete', receptionistToken)).status).toBe(409);
+  });
+
+  it('no-show: a repeat no-show is rejected (409)', async () => {
+    const id = await freshBooking('09:40', '10:00');
+    expect((await lifecycle(id, 'no-show', receptionistToken)).status).toBe(200);
+    expect((await lifecycle(id, 'no-show', receptionistToken)).status).toBe(409);
+  });
+
+  it('no-show: a patient who already arrived cannot be marked no-show (409)', async () => {
+    const id = await freshBooking('10:00', '10:20');
+    expect((await lifecycle(id, 'check-in')).status).toBe(200);
+    expect((await lifecycle(id, 'no-show')).status).toBe(409);
+  });
+
+  it('no-show: a cancelled booking cannot be marked no-show (409)', async () => {
+    const id = await freshBooking('10:20', '10:40');
+    expect((await lifecycle(id, 'cancel', patient1Token)).status).toBe(200);
+    expect((await lifecycle(id, 'no-show')).status).toBe(409);
+  });
+
+  // ---------- Cancellation ownership ----------
+
+  it("cancel: a patient cannot cancel another patient's booking (404), and it stays confirmed", async () => {
+    const id = await freshBooking('10:40', '11:00', patient1Token);
+    const res = await lifecycle(id, 'cancel', patient2Token);
+    expect(res.status).toBe(404);
+
+    const after = await request(app).get(`${BOOKINGS_API}/${id}`).set('Authorization', `Bearer ${adminToken}`);
+    expect(after.body.data.status).toBe('confirmed');
+  });
+
+  // ---------- Slot availability ----------
+
+  it('booking: a blocked slot cannot be booked (409)', async () => {
+    const slotId = await createTempSlot('11:00', '11:20', EDGE_DATE);
+    // No API sets a slot to "blocked" (see Remaining Issues), so set it directly.
+    await AppDataSource.getRepository(TimeSlot).update(slotId, { status: 'blocked' });
+
+    const res = await bookSlot(slotId);
+    expect(res.status).toBe(409);
+  });
+
+  it("booking: an inactive doctor's slot cannot be booked (400)", async () => {
+    const doctorRes = await request(app)
+      .post(DOCTORS_API)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        username: `${TEST_PREFIX}inactive`,
+        password: 'Passw0rd!',
+        fullName: 'Soon Inactive Doctor',
+        branchId,
+        departmentId: GENERAL_MEDICINE_DEPT_ID,
+      });
+    expect(doctorRes.status).toBe(201);
+    const inactiveDoctorId = doctorRes.body.data.id as number;
+
+    // The slot is created while the doctor is still active...
+    const slotRes = await request(app)
+      .post(SLOTS_API)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ doctorId: inactiveDoctorId, roomId, appointmentDate: EDGE_DATE, startTime: '11:20', endTime: '11:40' });
+    expect(slotRes.status).toBe(201);
+    createdSlotIds.push(slotRes.body.data.id);
+
+    // ...then the doctor is deactivated, and the existing slot can no longer be booked.
+    const deactivate = await request(app)
+      .put(`${DOCTORS_API}/${inactiveDoctorId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(deactivate.status).toBe(200);
+
+    const res = await bookSlot(slotRes.body.data.id);
+    expect(res.status).toBe(400);
+  });
+
+  // ---------- Doctor access (own appointments only) ----------
+
+  it('doctor: lists only bookings on their own slots', async () => {
+    await freshBooking('11:40', '12:00');
+    const ownDoctorToken = await loginAs(`${TEST_PREFIX}doctor`);
+
+    const own = await request(app).get(BOOKINGS_API).set('Authorization', `Bearer ${ownDoctorToken}`);
+    expect(own.status).toBe(200);
+    expect(own.body.data.length).toBeGreaterThan(0);
+    expect(own.body.data.every((b: { slot: { doctor: { id: number } } }) => b.slot.doctor.id === doctorId)).toBe(true);
+
+    // dr.visal must not see any of this test doctor's appointments.
+    const other = await request(app).get(BOOKINGS_API).set('Authorization', `Bearer ${doctorToken}`);
+    expect(other.status).toBe(200);
+    expect(other.body.data.some((b: { slot: { doctor: { id: number } } }) => b.slot.doctor.id === doctorId)).toBe(false);
+  });
+
+  it("doctor: gets 404 for another doctor's booking, 200 for their own", async () => {
+    const id = await freshBooking('12:00', '12:20');
+    const ownDoctorToken = await loginAs(`${TEST_PREFIX}doctor`);
+
+    const own = await request(app).get(`${BOOKINGS_API}/${id}`).set('Authorization', `Bearer ${ownDoctorToken}`);
+    expect(own.status).toBe(200);
+    const other = await request(app).get(`${BOOKINGS_API}/${id}`).set('Authorization', `Bearer ${doctorToken}`);
+    expect(other.status).toBe(404);
+  });
+
+  it('doctor: cannot check in, complete, mark no-show, or cancel (403)', async () => {
+    const id = await freshBooking('12:20', '12:40');
+    const ownDoctorToken = await loginAs(`${TEST_PREFIX}doctor`);
+    for (const action of ['check-in', 'complete', 'no-show', 'cancel'] as const) {
+      expect((await lifecycle(id, action, ownDoctorToken)).status).toBe(403);
+    }
+  });
+
+  // ---------- Query validation ----------
+
+  it('list: invalid filters return 400, not 500', async () => {
+    for (const query of ['doctorId=abc', 'patientId=1.5', 'status=unknown', 'appointmentDate=2026-13-45']) {
+      const res = await request(app).get(`${BOOKINGS_API}?${query}`).set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(400);
+    }
   });
 });

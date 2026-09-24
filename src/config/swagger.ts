@@ -66,8 +66,11 @@ export const swaggerSpec = {
     { name: 'Users', description: 'User governance (admin only)' },
     { name: 'Branches', description: 'Clinic branches (admin only)' },
     { name: 'Departments', description: 'Clinical departments (admin only)' },
-    { name: 'Rooms', description: 'Rooms, scoped to a branch (admin only)' },
-    { name: 'Doctors', description: 'Doctor management — users with the doctor role (admin only)' },
+    { name: 'Rooms', description: 'Rooms, scoped to a branch. Read: admin/receptionist. Write: admin only.' },
+    {
+      name: 'Doctors',
+      description: 'Doctor management — users with the doctor role. Read: admin/receptionist. Write: admin only.',
+    },
     {
       name: 'TimeSlots',
       description:
@@ -589,10 +592,13 @@ export const swaggerSpec = {
         type: 'object',
         required: ['slotId'],
         description:
-          'patientId, status, id, createdAt, and updatedAt are never accepted from the client. ' +
-          'patientId always comes from the authenticated JWT.',
+          'status, id, createdAt, and updatedAt are never accepted from the client. ' +
+          'patientId: a patient must NOT send it (their own id comes from the JWT; sending it returns 400). ' +
+          'Admin/receptionist MUST send it (booking on behalf of a patient, e.g. a phone call to the counter); ' +
+          'it must reference an active user with the patient role, otherwise 404/400.',
         properties: {
           slotId: { type: 'integer', example: 3 },
+          patientId: { type: 'integer', example: 5, description: 'Staff only — the patient being booked for.' },
           complaintNotes: { type: 'string', example: 'Headache and fever' },
         },
       },
@@ -734,7 +740,58 @@ export const swaggerSpec = {
                 bookedSlots: { type: 'integer', example: 15 },
                 completedAppointments: { type: 'integer', example: 10 },
                 cancelledAppointments: { type: 'integer', example: 2 },
+                totalAppointments: { type: 'integer', example: 16 },
                 noShows: { type: 'integer', example: 3 },
+                occupancyRate: { type: 'number', example: 75.0 },
+              },
+            },
+          },
+        },
+      },
+      StatusSummaryReportResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: {
+            type: 'object',
+            properties: {
+              totalAppointments: { type: 'integer', example: 42 },
+              byStatus: {
+                type: 'object',
+                properties: {
+                  pending_payment: { type: 'integer', example: 0 },
+                  confirmed: { type: 'integer', example: 20 },
+                  arrived: { type: 'integer', example: 5 },
+                  completed: { type: 'integer', example: 12 },
+                  no_show: { type: 'integer', example: 3 },
+                  cancelled: { type: 'integer', example: 2 },
+                },
+              },
+            },
+          },
+        },
+      },
+      DepartmentReportResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          message: { type: 'string' },
+          data: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                department: {
+                  type: 'object',
+                  properties: { id: { type: 'integer' }, name: { type: 'string', example: 'General Medicine' } },
+                },
+                totalSlots: { type: 'integer', example: 40 },
+                bookedSlots: { type: 'integer', example: 30 },
+                totalAppointments: { type: 'integer', example: 30 },
+                completedAppointments: { type: 'integer', example: 20 },
+                cancelledAppointments: { type: 'integer', example: 4 },
+                noShows: { type: 'integer', example: 6 },
                 occupancyRate: { type: 'number', example: 75.0 },
               },
             },
@@ -1082,7 +1139,7 @@ export const swaggerSpec = {
     '/rooms': {
       get: {
         tags: ['Rooms'],
-        summary: 'List rooms, optionally filtered by branch (admin only)',
+        summary: 'List rooms, optionally filtered by branch (admin/receptionist)',
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'branchId', in: 'query', schema: { type: 'integer' } }],
         responses: {
@@ -1123,7 +1180,7 @@ export const swaggerSpec = {
     '/rooms/{id}': {
       get: {
         tags: ['Rooms'],
-        summary: 'Get a room by id (admin only)',
+        summary: 'Get a room by id (admin/receptionist)',
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
         responses: {
@@ -1167,7 +1224,7 @@ export const swaggerSpec = {
     '/doctors': {
       get: {
         tags: ['Doctors'],
-        summary: 'List doctors (admin only)',
+        summary: 'List doctors (admin/receptionist)',
         description: 'Returns only users with the doctor role. Admins, receptionists, and patients are excluded.',
         security: [{ bearerAuth: [] }],
         responses: {
@@ -1206,7 +1263,7 @@ export const swaggerSpec = {
     '/doctors/{id}': {
       get: {
         tags: ['Doctors'],
-        summary: 'Get a doctor by id (admin only)',
+        summary: 'Get a doctor by id (admin/receptionist)',
         description: 'Returns 404 if the id belongs to a non-doctor user, same as if it did not exist.',
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
@@ -1385,7 +1442,7 @@ export const swaggerSpec = {
     '/bookings': {
       get: {
         tags: ['Bookings'],
-        summary: 'List bookings (patient: own only; admin/receptionist: all, filterable by patientId)',
+        summary: 'List bookings (patient: own only; doctor: own slots only; admin/receptionist: all)',
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -1397,7 +1454,12 @@ export const swaggerSpec = {
             },
           },
           { name: 'patientId', in: 'query', description: 'Ignored for patients (forced to their own id).', schema: { type: 'integer' } },
-          { name: 'doctorId', in: 'query', schema: { type: 'integer' } },
+          {
+            name: 'doctorId',
+            in: 'query',
+            description: 'For a doctor caller this narrows within their own slots, never widens beyond them.',
+            schema: { type: 'integer' },
+          },
           { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
           { name: 'appointmentDate', in: 'query', schema: { type: 'string', format: 'date' } },
         ],
@@ -1406,6 +1468,7 @@ export const swaggerSpec = {
             description: 'Bookings retrieved',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingListResponse' } } },
           },
+          '400': { $ref: '#/components/responses/BadRequest' },
           '401': { $ref: '#/components/responses/Unauthorized' },
           '403': { $ref: '#/components/responses/Forbidden' },
           '500': { description: 'Unexpected server error' },
@@ -1413,7 +1476,7 @@ export const swaggerSpec = {
       },
       post: {
         tags: ['Bookings'],
-        summary: 'Create a booking (patient only)',
+        summary: 'Create a booking (patient for self; admin/receptionist on behalf of a patient)',
         description:
           'Concurrency-safe: locks the target slot row before re-checking its status inside a transaction, ' +
           'so two simultaneous requests for the same slot cannot both succeed. Sets the slot to "booked" and ' +
@@ -1444,7 +1507,9 @@ export const swaggerSpec = {
       get: {
         tags: ['Bookings'],
         summary: 'Get a booking by id',
-        description: "A patient requesting another patient's booking id receives 404, not 403.",
+        description:
+          "A patient requesting another patient's booking, or a doctor requesting a booking on another " +
+          'doctor\'s slot, receives 404, not 403.',
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'BK-000001' }],
         responses: {
@@ -1550,6 +1615,36 @@ export const swaggerSpec = {
       },
     },
     '/payments': {
+      get: {
+        tags: ['Payments'],
+        summary: 'List payments, optionally filtered by status/method (admin/receptionist only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'paymentStatus', in: 'query', schema: { type: 'string', enum: ['unpaid', 'paid', 'refunded'] } },
+          { name: 'paymentMethod', in: 'query', schema: { type: 'string', enum: ['cash', 'card', 'bank_transfer', 'qr'] } },
+        ],
+        responses: {
+          '200': {
+            description: 'Payments retrieved',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string' },
+                    data: { type: 'array', items: { $ref: '#/components/schemas/PaymentFull' } },
+                  },
+                },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
       post: {
         tags: ['Payments'],
         summary: 'Record a payment for a booking (admin/receptionist only)',
@@ -1732,6 +1827,29 @@ export const swaggerSpec = {
         },
       },
     },
+    '/reports/appointments/status-summary': {
+      get: {
+        tags: ['Reports'],
+        summary: 'Appointment count per status (admin only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'doctorId', in: 'query', schema: { type: 'integer' } },
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Appointment status summary',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/StatusSummaryReportResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
     '/reports/doctors': {
       get: {
         tags: ['Reports'],
@@ -1746,6 +1864,28 @@ export const swaggerSpec = {
           '200': {
             description: 'Doctor report',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/DoctorReportResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '500': { description: 'Unexpected server error' },
+        },
+      },
+    },
+    '/reports/departments': {
+      get: {
+        tags: ['Reports'],
+        summary: 'Per-department appointment/workload statistics (admin only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'departmentId', in: 'query', schema: { type: 'integer' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Department report',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/DepartmentReportResponse' } } },
           },
           '400': { $ref: '#/components/responses/BadRequest' },
           '401': { $ref: '#/components/responses/Unauthorized' },

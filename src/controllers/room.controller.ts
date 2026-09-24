@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import * as roomService from '../services/room.service';
 import { success } from '../utils/api-response';
 import { BadRequestError } from '../utils/errors';
+import { optionalIntQuery } from '../utils/query';
 import { CreateRoomDto, UpdateRoomDto } from '../validation/room.validation';
 
 function parseIdParam(raw: string | string[]): number {
@@ -14,8 +15,7 @@ function parseIdParam(raw: string | string[]): number {
 }
 
 export async function listRooms(req: Request, res: Response) {
-  const branchId = req.query.branchId !== undefined ? Number(req.query.branchId) : undefined;
-  const rooms = await roomService.listRooms({ branchId });
+  const rooms = await roomService.listRooms({ branchId: optionalIntQuery(req.query.branchId, 'branchId') });
   res.status(200).json(success('Rooms retrieved', rooms));
 }
 

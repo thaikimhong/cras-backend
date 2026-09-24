@@ -1,8 +1,10 @@
 import { Column, CreateDateColumn, Entity, JoinColumn, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Booking } from './booking.entity';
 
-export type PaymentMethod = 'cash' | 'card' | 'bank_transfer' | 'qr';
-export type PaymentStatus = 'unpaid' | 'paid' | 'refunded';
+export const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'qr'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 @Entity({ name: 'payments' })
 export class Payment {

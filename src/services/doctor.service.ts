@@ -43,7 +43,6 @@ function toSafeDoctor(user: User): SafeDoctor {
     dateOfBirth: user.dateOfBirth,
     specialization: user.specialization,
     isActive: user.isActive,
-    // Non-null by the doctor business rule: every persisted doctor has both.
     branch: { id: user.branch!.id, name: user.branch!.name },
     department: { id: user.department!.id, name: user.department!.name },
     description: user.description,
@@ -52,16 +51,9 @@ function toSafeDoctor(user: User): SafeDoctor {
   };
 }
 
-/**
- * The client never supplies a role for doctor endpoints — this always
- * resolves the one true "doctor" role from the database, so a doctor can
- * never accidentally (or maliciously) be created as an admin/receptionist.
- */
 async function resolveDoctorRole(): Promise<Role> {
   const role = await roleRepository.findOne({ where: { name: DOCTOR_ROLE_NAME } });
   if (!role) {
-    // Defensive only: the doctor role is part of the seed data and is
-    // expected to always exist. If it doesn't, the deployment is broken.
     throw new Error('The "doctor" role is not configured in the database');
   }
   return role;
@@ -98,8 +90,6 @@ async function getDoctorEntityById(id: number): Promise<User> {
     relations: { branch: true, department: true },
   });
   if (!user) {
-    // A non-doctor id (or a nonexistent id) is reported identically as 404 —
-    // /doctors/:id must never leak the existence of non-doctor users.
     throw new NotFoundError('Doctor not found');
   }
   return user;
@@ -148,11 +138,6 @@ export async function updateDoctor(id: number, dto: UpdateDoctorDto): Promise<Sa
 
   const doctorRole = await resolveDoctorRole();
 
-  // Deliberately not loading the branch/department relations here: TypeORM
-  // derives the FK from an attached relation object on save() when one is
-  // loaded, which would silently clobber a scalar-only reassignment (the
-  // exact bug fixed in user.service.ts during the Phase 3 hardening pass).
-  // roleId is never touched by this endpoint, so no equivalent risk there.
   const user = await userRepository.findOne({ where: { id, roleId: doctorRole.id } });
   if (!user) {
     throw new NotFoundError('Doctor not found');
@@ -186,8 +171,6 @@ export async function updateDoctorStatus(id: number, isActive: boolean): Promise
     throw new NotFoundError('Doctor not found');
   }
 
-  // Deliberately does nothing else: no slot blocking, no schedule changes,
-  // no booking cancellation. Those are later-phase business processes.
   user.isActive = isActive;
   await userRepository.save(user);
   return getDoctorById(id);

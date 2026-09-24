@@ -14,12 +14,17 @@ import { CreateDoctorDto, UpdateDoctorDto, UpdateDoctorStatusDto } from '../vali
 
 const router = Router();
 
-router.use('/doctors', authenticate, authorizeRoles('admin'));
+router.use('/doctors', authenticate);
 
-router.get('/doctors', asyncHandler(listDoctors));
-router.get('/doctors/:id', asyncHandler(getDoctor));
-router.post('/doctors', validateBody(CreateDoctorDto), asyncHandler(createDoctor));
-router.put('/doctors/:id', validateBody(UpdateDoctorDto), asyncHandler(updateDoctor));
-router.put('/doctors/:id/status', validateBody(UpdateDoctorStatusDto), asyncHandler(updateDoctorStatus));
+router.get('/doctors', authorizeRoles('admin', 'receptionist'), asyncHandler(listDoctors));
+router.get('/doctors/:id', authorizeRoles('admin', 'receptionist'), asyncHandler(getDoctor));
+router.post('/doctors', authorizeRoles('admin'), validateBody(CreateDoctorDto), asyncHandler(createDoctor));
+router.put('/doctors/:id', authorizeRoles('admin'), validateBody(UpdateDoctorDto), asyncHandler(updateDoctor));
+router.put(
+  '/doctors/:id/status',
+  authorizeRoles('admin'),
+  validateBody(UpdateDoctorStatusDto),
+  asyncHandler(updateDoctorStatus),
+);
 
 export default router;

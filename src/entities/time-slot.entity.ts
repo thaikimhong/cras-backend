@@ -3,7 +3,8 @@ import { User } from './user.entity';
 import { Room } from './room.entity';
 import { Booking } from './booking.entity';
 
-export type TimeSlotStatus = 'available' | 'booked' | 'completed' | 'blocked' | 'cancelled';
+export const TIME_SLOT_STATUSES = ['available', 'booked', 'completed', 'blocked', 'cancelled'] as const;
+export type TimeSlotStatus = (typeof TIME_SLOT_STATUSES)[number];
 
 @Entity({ name: 'time_slots' })
 @Index('idx_slots_date', ['appointmentDate'])

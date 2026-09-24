@@ -1,7 +1,5 @@
 import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
-
-const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'qr'] as const;
-const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'] as const;
+import { PAYMENT_METHODS, PAYMENT_STATUSES } from '../entities/payment.entity';
 
 export class CreatePaymentDto {
   @IsString()

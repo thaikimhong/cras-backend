@@ -1,27 +1,24 @@
 import { Request, Response } from 'express';
 import * as reportService from '../services/report.service';
 import { success } from '../utils/api-response';
-import { BadRequestError } from '../utils/errors';
+import { optionalDateQuery, optionalEnumQuery, optionalIntQuery } from '../utils/query';
 
-function parseOptionalIntQuery(raw: unknown): number | undefined {
-  if (raw === undefined) return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value)) {
-    throw new BadRequestError('Invalid numeric query parameter');
-  }
-  return value;
-}
-
-function parseOptionalDateQuery(raw: unknown): string | undefined {
-  return typeof raw === 'string' ? raw : undefined;
-}
+const TREND_GROUP_BY = ['daily', 'weekly', 'monthly', 'yearly'] as const;
 
 function parseCommonFilters(req: Request): reportService.ReportFilters {
   return {
-    doctorId: parseOptionalIntQuery(req.query.doctorId),
-    departmentId: parseOptionalIntQuery(req.query.departmentId),
-    fromDate: parseOptionalDateQuery(req.query.fromDate),
-    toDate: parseOptionalDateQuery(req.query.toDate),
+    doctorId: optionalIntQuery(req.query.doctorId, 'doctorId'),
+    departmentId: optionalIntQuery(req.query.departmentId, 'departmentId'),
+    fromDate: optionalDateQuery(req.query.fromDate, 'fromDate'),
+    toDate: optionalDateQuery(req.query.toDate, 'toDate'),
+  };
+}
+
+function parseDepartmentScope(req: Request): reportService.DoctorReportFilters {
+  return {
+    departmentId: optionalIntQuery(req.query.departmentId, 'departmentId'),
+    fromDate: optionalDateQuery(req.query.fromDate, 'fromDate'),
+    toDate: optionalDateQuery(req.query.toDate, 'toDate'),
   };
 }
 
@@ -35,20 +32,23 @@ export async function getNoShowReport(req: Request, res: Response) {
   res.status(200).json(success('No-show report generated', report));
 }
 
+export async function getStatusSummaryReport(req: Request, res: Response) {
+  const report = await reportService.getStatusSummaryReport(parseCommonFilters(req));
+  res.status(200).json(success('Appointment status summary generated', report));
+}
+
 export async function getAppointmentTrendReport(req: Request, res: Response) {
-  const groupBy = typeof req.query.groupBy === 'string' ? req.query.groupBy : 'monthly';
-  const report = await reportService.getAppointmentTrendReport({
-    ...parseCommonFilters(req),
-    groupBy: groupBy as reportService.TrendGroupBy,
-  });
+  const groupBy = optionalEnumQuery(req.query.groupBy, 'groupBy', TREND_GROUP_BY) ?? 'monthly';
+  const report = await reportService.getAppointmentTrendReport({ ...parseCommonFilters(req), groupBy });
   res.status(200).json(success('Appointment trend report generated', report));
 }
 
 export async function getDoctorReport(req: Request, res: Response) {
-  const report = await reportService.getDoctorReport({
-    departmentId: parseOptionalIntQuery(req.query.departmentId),
-    fromDate: parseOptionalDateQuery(req.query.fromDate),
-    toDate: parseOptionalDateQuery(req.query.toDate),
-  });
+  const report = await reportService.getDoctorReport(parseDepartmentScope(req));
   res.status(200).json(success('Doctor report generated', report));
+}
+
+export async function getDepartmentReport(req: Request, res: Response) {
+  const report = await reportService.getDepartmentReport(parseDepartmentScope(req));
+  res.status(200).json(success('Department report generated', report));
 }
