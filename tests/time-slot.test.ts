@@ -9,6 +9,7 @@ import { Booking } from '../src/entities/booking.entity';
 import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const SLOTS_API = '/api/v1/time-slots';
+const BOOKINGS_API = '/api/v1/bookings';
 const BRANCHES_API = '/api/v1/branches';
 const ROOMS_API = '/api/v1/rooms';
 const DOCTORS_API = '/api/v1/doctors';
@@ -33,6 +34,7 @@ describe('Time Slot API', () => {
   let doctorInactiveId: number;
 
   const createdSlotIds: number[] = [];
+  const createdBookingIds: string[] = [];
 
   async function createSlot(overrides: Record<string, unknown>, token = adminToken) {
     const res = await request(app)
@@ -146,6 +148,13 @@ describe('Time Slot API', () => {
 
   afterAll(async () => {
     try {
+      if (createdBookingIds.length) {
+        await AppDataSource.getRepository(Booking)
+          .createQueryBuilder()
+          .delete()
+          .where('id IN (:...ids)', { ids: createdBookingIds })
+          .execute();
+      }
       await AppDataSource.getRepository(TimeSlot)
         .createQueryBuilder()
         .delete()
@@ -444,6 +453,53 @@ describe('Time Slot API', () => {
       .put(`${SLOTS_API}/1`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ description: originalDescription as unknown as string });
+  });
+
+  it('allows changing scheduling fields once the slot\'s only booking is cancelled', async () => {
+    const slot = await createSlot({ startTime: '11:00', endTime: '11:20', appointmentDate: '2026-10-05' });
+    expect(slot.status).toBe(201);
+    const slotId = slot.body.data.id;
+
+    const booking = await request(app)
+      .post(BOOKINGS_API)
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ slotId });
+    expect(booking.status).toBe(201);
+    createdBookingIds.push(booking.body.data.id);
+
+    const cancel = await request(app)
+      .put(`${BOOKINGS_API}/${booking.body.data.id}/cancel`)
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(cancel.status).toBe(200);
+
+    const edit = await request(app)
+      .put(`${SLOTS_API}/${slotId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ startTime: '11:05', endTime: '11:25' });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data.startTime).toBe('11:05:00');
+  });
+
+  it('still rejects changing scheduling fields when the booking is active, not cancelled', async () => {
+    const slot = await createSlot({ startTime: '11:30', endTime: '11:50', appointmentDate: '2026-10-05' });
+    const slotId = slot.body.data.id;
+
+    const booking = await request(app)
+      .post(BOOKINGS_API)
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ slotId });
+    createdBookingIds.push(booking.body.data.id);
+
+    const edit = await request(app)
+      .put(`${SLOTS_API}/${slotId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ startTime: '11:35', endTime: '11:55' });
+    expect(edit.status).toBe(409);
+
+    // Clean up so this slot doesn't linger with an active booking.
+    await request(app)
+      .put(`${BOOKINGS_API}/${booking.body.data.id}/cancel`)
+      .set('Authorization', `Bearer ${patientToken}`);
   });
 
   // ---------- Delete ----------

@@ -1,4 +1,4 @@
-import { Repository } from 'typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
 import { AppDataSource } from '../config/data-source';
 import { User } from '../entities/user.entity';
 import { Role } from '../entities/role.entity';
@@ -33,6 +33,9 @@ export interface SafeDoctor {
 }
 
 function toSafeDoctor(user: User): SafeDoctor {
+  if (!user.branch || !user.department) {
+    throw new Error(`Doctor ${user.id} is missing its required branch/department reference`);
+  }
   return {
     id: user.id,
     username: user.username,
@@ -43,12 +46,23 @@ function toSafeDoctor(user: User): SafeDoctor {
     dateOfBirth: user.dateOfBirth,
     specialization: user.specialization,
     isActive: user.isActive,
-    branch: { id: user.branch!.id, name: user.branch!.name },
-    department: { id: user.department!.id, name: user.department!.name },
+    branch: { id: user.branch.id, name: user.branch.name },
+    department: { id: user.department.id, name: user.department.name },
     description: user.description,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
+}
+
+/**
+ * branch/department are required by assertRoleAssignment for every doctor,
+ * but that's only enforced at the application layer, not a DB constraint —
+ * so inner-join them rather than trust `relations` (a left join) plus a `!`
+ * assertion, which silences TypeScript but not a real runtime crash if a
+ * doctor's branch/department row is ever missing.
+ */
+function selectDoctorRelations(qb: SelectQueryBuilder<User>): SelectQueryBuilder<User> {
+  return qb.innerJoinAndSelect('user.branch', 'branch').innerJoinAndSelect('user.department', 'department');
 }
 
 async function resolveDoctorRole(): Promise<Role> {
@@ -75,20 +89,18 @@ async function assertDepartmentExists(repo: Repository<Department>, departmentId
 
 export async function listDoctors(): Promise<SafeDoctor[]> {
   const doctorRole = await resolveDoctorRole();
-  const doctors = await userRepository.find({
-    where: { roleId: doctorRole.id },
-    relations: { branch: true, department: true },
-    order: { id: 'ASC' },
-  });
+  const doctors = await selectDoctorRelations(userRepository.createQueryBuilder('user'))
+    .where('user.roleId = :roleId', { roleId: doctorRole.id })
+    .orderBy('user.id', 'ASC')
+    .getMany();
   return doctors.map(toSafeDoctor);
 }
 
 async function getDoctorEntityById(id: number): Promise<User> {
   const doctorRole = await resolveDoctorRole();
-  const user = await userRepository.findOne({
-    where: { id, roleId: doctorRole.id },
-    relations: { branch: true, department: true },
-  });
+  const user = await selectDoctorRelations(userRepository.createQueryBuilder('user'))
+    .where('user.id = :id AND user.roleId = :roleId', { id, roleId: doctorRole.id })
+    .getOne();
   if (!user) {
     throw new NotFoundError('Doctor not found');
   }

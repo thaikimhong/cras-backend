@@ -1,4 +1,4 @@
-import { QueryFailedError, SelectQueryBuilder } from 'typeorm';
+import { Not, QueryFailedError, SelectQueryBuilder } from 'typeorm';
 import { AppDataSource } from '../config/data-source';
 import { TimeSlot, TimeSlotStatus } from '../entities/time-slot.entity';
 import { Booking } from '../entities/booking.entity';
@@ -215,7 +215,13 @@ export async function updateTimeSlot(id: number, dto: UpdateTimeSlotDto): Promis
     dto.endTime !== undefined;
 
   if (changesSchedulingFields) {
-    const hasBooking = await bookingRepository.exists({ where: { slotId: id } });
+    // A *cancelled* booking means the slot reverted to available and never
+    // actually happened, so it shouldn't permanently lock the slot out of
+    // being reassigned. Any other booking (including completed/no_show) is
+    // a real historical record whose displayed doctor/room/time is read
+    // live from this slot — changing those fields would rewrite that
+    // history, so those statuses still block the edit.
+    const hasBooking = await bookingRepository.exists({ where: { slotId: id, status: Not('cancelled') } });
     if (hasBooking) {
       throw new ConflictError('Cannot change doctor, room, date, or time on a time slot that already has a booking.');
     }
