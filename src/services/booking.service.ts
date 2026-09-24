@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { EntityManager } from 'typeorm';
+import { EntityManager, SelectQueryBuilder } from 'typeorm';
 import { AppDataSource } from '../config/data-source';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { Role } from '../entities/role.entity';
@@ -36,11 +36,25 @@ export interface SafeBooking {
   updatedAt: Date;
 }
 
-const BOOKING_DETAIL_RELATIONS = {
-  patient: true,
-  slot: { doctor: { department: true }, room: { branch: true } },
-  payment: true,
-} as const;
+/**
+ * patient/slot/doctor/room/branch are all NOT NULL + ON DELETE RESTRICT, so
+ * they should always resolve — but a booking whose slot or patient record
+ * was removed by something that bypassed the FK must not 500 the whole
+ * request. Inner-joining them means such a row is left out of the result
+ * instead of crashing mapBookingToSafe, which reads these relations
+ * unconditionally. department and payment are genuinely optional and stay
+ * left joins (mapBookingToSafe already null-checks both).
+ */
+function selectBookingRelations(qb: SelectQueryBuilder<Booking>): SelectQueryBuilder<Booking> {
+  return qb
+    .innerJoinAndSelect('booking.patient', 'patient')
+    .innerJoinAndSelect('booking.slot', 'slot')
+    .innerJoinAndSelect('slot.doctor', 'doctor')
+    .leftJoinAndSelect('doctor.department', 'department')
+    .innerJoinAndSelect('slot.room', 'room')
+    .innerJoinAndSelect('room.branch', 'branch')
+    .leftJoinAndSelect('booking.payment', 'payment');
+}
 
 function mapBookingToSafe(booking: Booking): SafeBooking {
   return {
@@ -69,10 +83,9 @@ function mapBookingToSafe(booking: Booking): SafeBooking {
 }
 
 async function getSafeBookingById(manager: EntityManager, id: string): Promise<SafeBooking> {
-  const booking = await manager.getRepository(Booking).findOne({
-    where: { id },
-    relations: BOOKING_DETAIL_RELATIONS,
-  });
+  const booking = await selectBookingRelations(manager.getRepository(Booking).createQueryBuilder('booking'))
+    .where('booking.id = :id', { id })
+    .getOne();
   if (!booking) {
     throw new NotFoundError('Booking not found');
   }
@@ -254,16 +267,10 @@ export interface ListBookingsQuery {
 }
 
 export async function listBookings(requester: Requester, query: ListBookingsQuery): Promise<SafeBooking[]> {
-  const qb = bookingRepository
-    .createQueryBuilder('booking')
-    .leftJoinAndSelect('booking.patient', 'patient')
-    .leftJoinAndSelect('booking.slot', 'slot')
-    .leftJoinAndSelect('slot.doctor', 'doctor')
-    .leftJoinAndSelect('doctor.department', 'department')
-    .leftJoinAndSelect('slot.room', 'room')
-    .leftJoinAndSelect('room.branch', 'branch')
-    .leftJoinAndSelect('booking.payment', 'payment')
-    .orderBy('booking.createdAt', 'DESC');
+  const qb = selectBookingRelations(bookingRepository.createQueryBuilder('booking')).orderBy(
+    'booking.createdAt',
+    'DESC',
+  );
 
   if (requester.role === 'patient') {
     qb.andWhere('booking.patientId = :patientId', { patientId: requester.id });
@@ -293,10 +300,9 @@ export async function listBookings(requester: Requester, query: ListBookingsQuer
 }
 
 export async function getBookingById(id: string, requester: Requester): Promise<SafeBooking> {
-  const booking = await bookingRepository.findOne({
-    where: { id },
-    relations: BOOKING_DETAIL_RELATIONS,
-  });
+  const booking = await selectBookingRelations(bookingRepository.createQueryBuilder('booking'))
+    .where('booking.id = :id', { id })
+    .getOne();
   if (!booking) {
     throw new NotFoundError('Booking not found');
   }
