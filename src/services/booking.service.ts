@@ -18,7 +18,7 @@ export interface Requester {
 
 export interface SafeBooking {
   id: string;
-  patient: { id: number; username: string; fullName: string };
+  patient: { id: number; username: string; fullName: string; tel: string | null };
   slot: {
     id: number;
     doctor: { id: number; fullName: string };
@@ -59,7 +59,7 @@ function selectBookingRelations(qb: SelectQueryBuilder<Booking>): SelectQueryBui
 function mapBookingToSafe(booking: Booking): SafeBooking {
   return {
     id: booking.id,
-    patient: { id: booking.patient.id, username: booking.patient.username, fullName: booking.patient.fullName },
+    patient: { id: booking.patient.id, username: booking.patient.username, fullName: booking.patient.fullName, tel: booking.patient.tel },
     slot: {
       id: booking.slot.id,
       doctor: { id: booking.slot.doctor.id, fullName: booking.slot.doctor.fullName },
