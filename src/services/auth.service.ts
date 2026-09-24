@@ -26,8 +26,6 @@ export async function login(username: string, password: string): Promise<LoginRe
     relations: { role: true },
   });
 
-  // A single generic message covers unknown username, wrong password, and
-  // inactive accounts, so none of those states are distinguishable to a caller.
   if (!user || !user.isActive) {
     throw new UnauthorizedError(INVALID_CREDENTIALS_MESSAGE);
   }

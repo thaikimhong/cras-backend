@@ -2,7 +2,7 @@ import request from 'supertest';
 import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
 import { Department } from '../src/entities/department.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const API = '/api/v1/departments';
 const TEST_NAME_PREFIX = 'e2e-dept-';
@@ -16,7 +16,7 @@ describe('Department API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     doctorToken = await loginAs('dr.visal');
   });
 
@@ -32,14 +32,14 @@ describe('Department API', () => {
     }
   });
 
-  it('rejects unauthenticated requests', async () => {
+  it('allows an anonymous request to browse departments (public portal)', async () => {
     const res = await request(app).get(API);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a non-admin user (doctor)', async () => {
+  it('allows a non-admin user (doctor) to browse departments too', async () => {
     const res = await request(app).get(API).set('Authorization', `Bearer ${doctorToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   it('lists departments for an admin, including seeded General Medicine', async () => {

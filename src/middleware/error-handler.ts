@@ -13,7 +13,6 @@ export function errorHandler(
     return;
   }
 
-  // eslint-disable-next-line no-console
   console.error(err);
-  res.status(500).json(failure('Unexpected server error'));
+  res.status(500).json(failure('Internal server error'));
 }

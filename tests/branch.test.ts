@@ -2,7 +2,7 @@ import request from 'supertest';
 import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
 import { Branch } from '../src/entities/branch.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const API = '/api/v1/branches';
 const TEST_NAME_PREFIX = 'e2e-branch-';
@@ -16,7 +16,7 @@ describe('Branch API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     patientToken = await loginAs('mony');
   });
 
@@ -32,14 +32,14 @@ describe('Branch API', () => {
     }
   });
 
-  it('rejects unauthenticated requests', async () => {
+  it('allows an anonymous request to browse branches (public portal)', async () => {
     const res = await request(app).get(API);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a non-admin user', async () => {
+  it('allows a non-admin user to browse branches too', async () => {
     const res = await request(app).get(API).set('Authorization', `Bearer ${patientToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   it('lists branches for an admin, including the seeded Kimhong Clinic', async () => {

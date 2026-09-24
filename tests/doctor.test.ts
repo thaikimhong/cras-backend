@@ -3,7 +3,7 @@ import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
 import { User } from '../src/entities/user.entity';
 import { Branch } from '../src/entities/branch.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin, TEST_ADMIN_USERNAME } from './helpers/auth';
 
 const DOCTORS_API = '/api/v1/doctors';
 const BRANCHES_API = '/api/v1/branches';
@@ -26,7 +26,7 @@ describe('Doctor API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     receptionistToken = await loginAs('bopha');
     doctorToken = await loginAs('dr.visal');
     patientToken = await loginAs('mony');
@@ -63,24 +63,46 @@ describe('Doctor API', () => {
 
   // ---------- Authorization ----------
 
-  it('rejects unauthenticated requests', async () => {
+  it('allows an anonymous request to browse doctors (public portal)', async () => {
     const res = await request(app).get(DOCTORS_API);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a receptionist', async () => {
-    const res = await request(app).get(DOCTORS_API).set('Authorization', `Bearer ${receptionistToken}`);
-    expect(res.status).toBe(403);
+  it('allows a receptionist to read doctors (needed to create time slots)', async () => {
+    const list = await request(app).get(DOCTORS_API).set('Authorization', `Bearer ${receptionistToken}`);
+    expect(list.status).toBe(200);
+    const one = await request(app).get(`${DOCTORS_API}/3`).set('Authorization', `Bearer ${receptionistToken}`);
+    expect(one.status).toBe(200);
   });
 
-  it('rejects a doctor', async () => {
+  it('forbids a receptionist from creating, updating, or deactivating a doctor', async () => {
+    const create = await request(app)
+      .post(DOCTORS_API)
+      .set('Authorization', `Bearer ${receptionistToken}`)
+      .send({ username: `${TEST_PREFIX}recep`, password: 'Passw0rd!', fullName: 'X', branchId: 1, departmentId: 1 });
+    expect(create.status).toBe(403);
+    // Nonexistent id on purpose: if authorization were broken this fails as
+    // 404 instead of silently editing a real doctor in the shared dev DB.
+    const update = await request(app)
+      .put(`${DOCTORS_API}/999999`)
+      .set('Authorization', `Bearer ${receptionistToken}`)
+      .send({ tel: '000' });
+    expect(update.status).toBe(403);
+    const status = await request(app)
+      .put(`${DOCTORS_API}/999999/status`)
+      .set('Authorization', `Bearer ${receptionistToken}`)
+      .send({ isActive: false });
+    expect(status.status).toBe(403);
+  });
+
+  it('allows a signed-in doctor to browse doctors too', async () => {
     const res = await request(app).get(DOCTORS_API).set('Authorization', `Bearer ${doctorToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a patient', async () => {
+  it('allows a signed-in patient to browse doctors too', async () => {
     const res = await request(app).get(DOCTORS_API).set('Authorization', `Bearer ${patientToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   // ---------- GET ----------
@@ -91,7 +113,7 @@ describe('Doctor API', () => {
     const usernames = res.body.data.map((d: { username: string }) => d.username);
     expect(usernames).toContain('dr.visal');
     expect(usernames).toContain('dr.dara');
-    expect(usernames).not.toContain('sothea');
+    expect(usernames).not.toContain(TEST_ADMIN_USERNAME);
     expect(usernames).not.toContain('bopha');
     expect(usernames).not.toContain('mony');
   });

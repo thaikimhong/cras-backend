@@ -90,6 +90,20 @@ export async function createPayment(dto: CreatePaymentDto): Promise<SafePayment>
   }
 }
 
+export interface ListPaymentsQuery {
+  paymentStatus?: PaymentStatus;
+  paymentMethod?: PaymentMethod;
+}
+
+export async function listPayments(query: ListPaymentsQuery): Promise<SafePayment[]> {
+  const where: { paymentStatus?: PaymentStatus; paymentMethod?: PaymentMethod } = {};
+  if (query.paymentStatus !== undefined) where.paymentStatus = query.paymentStatus;
+  if (query.paymentMethod !== undefined) where.paymentMethod = query.paymentMethod;
+
+  const payments = await paymentRepository.find({ where, order: { createdAt: 'DESC', id: 'DESC' } });
+  return payments.map(toSafePayment);
+}
+
 export async function getPaymentById(id: number): Promise<SafePayment> {
   const payment = await paymentRepository.findOne({ where: { id } });
   if (!payment) {

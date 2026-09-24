@@ -52,11 +52,6 @@ export function toSafeUser(user: User): SafeUser {
   };
 }
 
-/**
- * Enforces the CRAS role/branch/department business rules (application-level,
- * not database CHECK constraints, per spec). Always call this with the
- * TARGET role of the update, never the user's current/old role.
- */
 function assertRoleAssignment(
   roleName: string,
   branchId: number | null | undefined,
@@ -116,15 +111,6 @@ async function assertDepartmentExists(repo: Repository<Department>, departmentId
   }
 }
 
-/**
- * Locks every currently active admin row (`SELECT ... FOR UPDATE`) and
- * returns how many there are. Locking the whole set — not just "the other
- * admins" — is what makes this race-safe: if two requests concurrently try
- * to demote/deactivate two different admins out of the same set of two,
- * both queries overlap on both rows, so the second request blocks until the
- * first commits, then re-reads the post-commit state and correctly sees
- * only one admin left.
- */
 async function countActiveAdminsForUpdate(manager: EntityManager, adminRoleId: number): Promise<number> {
   const rows = await manager
     .createQueryBuilder(User, 'u')
@@ -135,11 +121,6 @@ async function countActiveAdminsForUpdate(manager: EntityManager, adminRoleId: n
   return rows.length;
 }
 
-/**
- * Call when a user who is currently an active admin is about to lose that
- * status (deactivated, or role changed away from admin). Throws 409 if they
- * are the last one.
- */
 async function assertNotLastActiveAdmin(manager: EntityManager, adminRoleId: number): Promise<void> {
   const activeAdminCount = await countActiveAdminsForUpdate(manager, adminRoleId);
   if (activeAdminCount <= 1) {
@@ -242,8 +223,6 @@ export async function updateUser(id: number, dto: UpdateUserDto): Promise<SafeUs
 
     const nextBranchId = dto.branchId !== undefined ? dto.branchId : user.branchId;
     const nextDepartmentId = dto.departmentId !== undefined ? dto.departmentId : user.departmentId;
-
-    // Always validate against the TARGET role, never the user's current role.
     const targetRole = dto.roleId !== undefined ? await resolveRole(roleRepo, dto.roleId) : user.role;
     assertRoleAssignment(targetRole.name, nextBranchId, nextDepartmentId);
     if (nextBranchId !== null && nextBranchId !== undefined) {
@@ -268,10 +247,6 @@ export async function updateUser(id: number, dto: UpdateUserDto): Promise<SafeUs
     if (dto.description !== undefined) user.description = dto.description;
     if (dto.password !== undefined) user.password = await hashPassword(dto.password);
 
-    // IMPORTANT: `user.role` was eagerly loaded above (relations: { role: true }).
-    // TypeORM's save() derives the roleId FK from the attached `role` relation
-    // object when one is loaded, which would silently overwrite a scalar-only
-    // `user.roleId` assignment with the stale old role. Both must be set together.
     user.role = targetRole;
     user.roleId = targetRole.id;
     user.branchId = nextBranchId ?? null;

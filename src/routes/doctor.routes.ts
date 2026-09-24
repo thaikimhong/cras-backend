@@ -6,7 +6,7 @@ import {
   updateDoctor,
   updateDoctorStatus,
 } from '../controllers/doctor.controller';
-import { authenticate } from '../middleware/auth.middleware';
+import { optionalAuthenticate } from '../middleware/auth.middleware';
 import { authorizeRoles } from '../middleware/role.middleware';
 import { validateBody } from '../middleware/validate';
 import { asyncHandler } from '../utils/async-handler';
@@ -14,12 +14,20 @@ import { CreateDoctorDto, UpdateDoctorDto, UpdateDoctorStatusDto } from '../vali
 
 const router = Router();
 
-router.use('/doctors', authenticate, authorizeRoles('admin'));
+// Browsing doctors is public (the patient portal needs it to build a
+// doctor picker before booking); creating/editing a doctor still requires
+// staff via authorizeRoles below.
+router.use('/doctors', optionalAuthenticate);
 
 router.get('/doctors', asyncHandler(listDoctors));
 router.get('/doctors/:id', asyncHandler(getDoctor));
-router.post('/doctors', validateBody(CreateDoctorDto), asyncHandler(createDoctor));
-router.put('/doctors/:id', validateBody(UpdateDoctorDto), asyncHandler(updateDoctor));
-router.put('/doctors/:id/status', validateBody(UpdateDoctorStatusDto), asyncHandler(updateDoctorStatus));
+router.post('/doctors', authorizeRoles('admin'), validateBody(CreateDoctorDto), asyncHandler(createDoctor));
+router.put('/doctors/:id', authorizeRoles('admin'), validateBody(UpdateDoctorDto), asyncHandler(updateDoctor));
+router.put(
+  '/doctors/:id/status',
+  authorizeRoles('admin'),
+  validateBody(UpdateDoctorStatusDto),
+  asyncHandler(updateDoctorStatus),
+);
 
 export default router;

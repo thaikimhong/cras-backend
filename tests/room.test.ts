@@ -3,7 +3,7 @@ import app from '../src/app';
 import { AppDataSource } from '../src/config/data-source';
 import { Room } from '../src/entities/room.entity';
 import { Branch } from '../src/entities/branch.entity';
-import { loginAs } from './helpers/auth';
+import { loginAs, loginAsAdmin } from './helpers/auth';
 
 const ROOMS_API = '/api/v1/rooms';
 const BRANCHES_API = '/api/v1/branches';
@@ -20,7 +20,7 @@ describe('Room API', () => {
     if (!AppDataSource.isInitialized) {
       await AppDataSource.initialize();
     }
-    adminToken = await loginAs('sothea');
+    adminToken = await loginAsAdmin();
     receptionistToken = await loginAs('bopha');
 
     const branchA = await request(app)
@@ -58,9 +58,30 @@ describe('Room API', () => {
     expect(res.status).toBe(401);
   });
 
-  it('rejects a non-admin user (receptionist)', async () => {
-    const res = await request(app).get(ROOMS_API).set('Authorization', `Bearer ${receptionistToken}`);
+  it('allows a receptionist to read rooms (needed to create time slots)', async () => {
+    const list = await request(app).get(ROOMS_API).set('Authorization', `Bearer ${receptionistToken}`);
+    expect(list.status).toBe(200);
+    const one = await request(app).get(`${ROOMS_API}/1`).set('Authorization', `Bearer ${receptionistToken}`);
+    expect(one.status).toBe(200);
+  });
+
+  it('forbids a receptionist from creating a room', async () => {
+    const res = await request(app)
+      .post(ROOMS_API)
+      .set('Authorization', `Bearer ${receptionistToken}`)
+      .send({ branchId: branchAId, roomNumber: 'R-NO' });
     expect(res.status).toBe(403);
+  });
+
+  it('forbids a patient from reading rooms', async () => {
+    const patientToken = await loginAs('mony');
+    const res = await request(app).get(ROOMS_API).set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(403);
+  });
+
+  it('rejects a non-integer branchId filter with 400, not 500', async () => {
+    const res = await request(app).get(`${ROOMS_API}?branchId=abc`).set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(400);
   });
 
   it('lists rooms for an admin, including seeded Room 101', async () => {

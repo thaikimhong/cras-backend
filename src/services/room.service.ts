@@ -29,8 +29,6 @@ function toSafeRoom(room: Room): SafeRoom {
 async function assertBranchExists(branchId: number): Promise<void> {
   const exists = await branchRepository.exists({ where: { id: branchId } });
   if (!exists) {
-    // A room's branchId names a specific resource that must already exist,
-    // so a missing branch is reported as 404, not a 400 validation error.
     throw new NotFoundError('Branch not found');
   }
 }
@@ -46,13 +44,6 @@ async function assertRoomNumberAvailable(
   }
 }
 
-/**
- * The application-level check above is a best-effort UX nicety, not the real
- * guarantee — two concurrent requests could both pass it before either
- * commits. The database's UNIQUE(branchId, roomNumber) constraint is the
- * actual protection; this translates its duplicate-key error into the
- * project's normal 409 response instead of leaking a raw SQL error.
- */
 function translateDuplicateKeyError(error: unknown): never {
   const isDuplicateKey =
     error instanceof QueryFailedError &&
@@ -108,11 +99,6 @@ export async function createRoom(dto: CreateRoomDto): Promise<SafeRoom> {
 }
 
 export async function updateRoom(id: number, dto: UpdateRoomDto): Promise<SafeRoom> {
-  // Deliberately not loading the `branch` relation here: TypeORM derives the
-  // branchId FK from an attached relation object on save() when one is
-  // loaded, which would silently clobber a scalar-only branchId reassignment
-  // (see the identical bug fixed in user.service.ts during the Phase 3
-  // hardening pass). Working with the scalar column only avoids that trap.
   const room = await roomRepository.findOne({ where: { id } });
   if (!room) {
     throw new NotFoundError('Room not found');

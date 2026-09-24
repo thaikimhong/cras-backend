@@ -2,15 +2,16 @@ import { Request, Response } from 'express';
 import * as userService from '../services/user.service';
 import { success } from '../utils/api-response';
 import { BadRequestError } from '../utils/errors';
+import { optionalBooleanQuery, optionalIntQuery } from '../utils/query';
 import { CreateUserDto, UpdateUserDto, UpdateUserStatusDto } from '../validation/user.validation';
 
 export async function listUsers(req: Request, res: Response) {
-  const roleId = req.query.roleId !== undefined ? Number(req.query.roleId) : undefined;
-  const isActive = req.query.isActive !== undefined ? req.query.isActive === 'true' : undefined;
-  const page = req.query.page !== undefined ? Number(req.query.page) : undefined;
-  const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
-
-  const result = await userService.listUsers({ roleId, isActive, page, limit });
+  const result = await userService.listUsers({
+    roleId: optionalIntQuery(req.query.roleId, 'roleId'),
+    isActive: optionalBooleanQuery(req.query.isActive, 'isActive'),
+    page: optionalIntQuery(req.query.page, 'page'),
+    limit: optionalIntQuery(req.query.limit, 'limit'),
+  });
   res.status(200).json(success('Users retrieved', result));
 }
 

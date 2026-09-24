@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import * as timeSlotService from '../services/time-slot.service';
 import { success } from '../utils/api-response';
 import { BadRequestError, UnauthorizedError } from '../utils/errors';
+import { optionalDateQuery, optionalEnumQuery, optionalIntQuery } from '../utils/query';
+import { TIME_SLOT_STATUSES } from '../entities/time-slot.entity';
 import { CreateTimeSlotDto, UpdateTimeSlotDto } from '../validation/time-slot.validation';
 
 function parseIdParam(raw: string | string[]): number {
@@ -13,23 +15,14 @@ function parseIdParam(raw: string | string[]): number {
   return id;
 }
 
-function parseOptionalIntQuery(raw: unknown): number | undefined {
-  if (raw === undefined) return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value)) {
-    throw new BadRequestError('Invalid numeric query parameter');
-  }
-  return value;
-}
-
 export async function listTimeSlots(req: Request, res: Response) {
   const slots = await timeSlotService.listTimeSlots({
-    doctorId: parseOptionalIntQuery(req.query.doctorId),
-    roomId: parseOptionalIntQuery(req.query.roomId),
-    appointmentDate: typeof req.query.appointmentDate === 'string' ? req.query.appointmentDate : undefined,
-    status: typeof req.query.status === 'string' ? req.query.status : undefined,
-    fromDate: typeof req.query.fromDate === 'string' ? req.query.fromDate : undefined,
-    toDate: typeof req.query.toDate === 'string' ? req.query.toDate : undefined,
+    doctorId: optionalIntQuery(req.query.doctorId, 'doctorId'),
+    roomId: optionalIntQuery(req.query.roomId, 'roomId'),
+    appointmentDate: optionalDateQuery(req.query.appointmentDate, 'appointmentDate'),
+    status: optionalEnumQuery(req.query.status, 'status', TIME_SLOT_STATUSES),
+    fromDate: optionalDateQuery(req.query.fromDate, 'fromDate'),
+    toDate: optionalDateQuery(req.query.toDate, 'toDate'),
   });
   res.status(200).json(success('Time slots retrieved', slots));
 }
