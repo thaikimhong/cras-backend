@@ -1,4 +1,4 @@
-import { QueryFailedError } from 'typeorm';
+import { QueryFailedError, SelectQueryBuilder } from 'typeorm';
 import { AppDataSource } from '../config/data-source';
 import { TimeSlot, TimeSlotStatus } from '../entities/time-slot.entity';
 import { Booking } from '../entities/booking.entity';
@@ -35,14 +35,7 @@ function assertValidTimeRange(startTime: string, endTime: string): void {
   }
 }
 
-async function toSafeTimeSlot(id: number): Promise<SafeTimeSlot> {
-  const slot = await timeSlotRepository.findOne({
-    where: { id },
-    relations: { doctor: { department: true }, room: { branch: true }, createdByUser: true },
-  });
-  if (!slot) {
-    throw new NotFoundError('Time slot not found');
-  }
+function mapSlotToSafe(slot: TimeSlot): SafeTimeSlot {
   return {
     id: slot.id,
     doctor: { id: slot.doctor.id, username: slot.doctor.username, fullName: slot.doctor.fullName },
@@ -60,6 +53,33 @@ async function toSafeTimeSlot(id: number): Promise<SafeTimeSlot> {
       fullName: slot.createdByUser.fullName,
     },
   };
+}
+
+/**
+ * doctor/room/branch/createdByUser are all NOT NULL + ON DELETE RESTRICT, so
+ * they should always resolve — but a slot whose creator or room record was
+ * removed by something that bypassed the FK (a hand-edited dev DB, an old
+ * migration) must not 500 the whole request. Inner-joining them means such a
+ * row is just left out of the result instead of crashing the mapping below,
+ * which reads these relations unconditionally.
+ */
+function selectSlotRelations(qb: SelectQueryBuilder<TimeSlot>): SelectQueryBuilder<TimeSlot> {
+  return qb
+    .innerJoinAndSelect('slot.doctor', 'doctor')
+    .leftJoinAndSelect('doctor.department', 'department')
+    .innerJoinAndSelect('slot.room', 'room')
+    .innerJoinAndSelect('room.branch', 'branch')
+    .innerJoinAndSelect('slot.createdByUser', 'createdByUser');
+}
+
+async function toSafeTimeSlot(id: number): Promise<SafeTimeSlot> {
+  const slot = await selectSlotRelations(timeSlotRepository.createQueryBuilder('slot'))
+    .where('slot.id = :id', { id })
+    .getOne();
+  if (!slot) {
+    throw new NotFoundError('Time slot not found');
+  }
+  return mapSlotToSafe(slot);
 }
 
 async function assertNoDoctorOverlap(
@@ -128,13 +148,7 @@ export interface ListTimeSlotsQuery {
 }
 
 export async function listTimeSlots(query: ListTimeSlotsQuery): Promise<SafeTimeSlot[]> {
-  const qb = timeSlotRepository
-    .createQueryBuilder('slot')
-    .leftJoinAndSelect('slot.doctor', 'doctor')
-    .leftJoinAndSelect('doctor.department', 'department')
-    .leftJoinAndSelect('slot.room', 'room')
-    .leftJoinAndSelect('room.branch', 'branch')
-    .leftJoinAndSelect('slot.createdByUser', 'createdByUser')
+  const qb = selectSlotRelations(timeSlotRepository.createQueryBuilder('slot'))
     .orderBy('slot.appointmentDate', 'ASC')
     .addOrderBy('slot.startTime', 'ASC');
 
@@ -159,23 +173,7 @@ export async function listTimeSlots(query: ListTimeSlotsQuery): Promise<SafeTime
   }
 
   const slots = await qb.getMany();
-  return slots.map((slot) => ({
-    id: slot.id,
-    doctor: { id: slot.doctor.id, username: slot.doctor.username, fullName: slot.doctor.fullName },
-    department: slot.doctor.department ? { id: slot.doctor.department.id, name: slot.doctor.department.name } : null,
-    room: { id: slot.room.id, roomNumber: slot.room.roomNumber, branchId: slot.room.branchId },
-    branch: { id: slot.room.branch.id, name: slot.room.branch.name },
-    appointmentDate: slot.appointmentDate,
-    startTime: slot.startTime,
-    endTime: slot.endTime,
-    status: slot.status,
-    description: slot.description,
-    createdBy: {
-      id: slot.createdByUser.id,
-      username: slot.createdByUser.username,
-      fullName: slot.createdByUser.fullName,
-    },
-  }));
+  return slots.map(mapSlotToSafe);
 }
 
 export async function getTimeSlotById(id: number): Promise<SafeTimeSlot> {
