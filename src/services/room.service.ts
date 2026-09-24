@@ -60,19 +60,22 @@ export interface ListRoomsQuery {
 }
 
 export async function listRooms(query: ListRoomsQuery): Promise<SafeRoom[]> {
-  const where: Record<string, unknown> = {};
-  if (query.branchId !== undefined) where.branchId = query.branchId;
+  const qb = roomRepository
+    .createQueryBuilder('room')
+    .innerJoinAndSelect('room.branch', 'branch')
+    .orderBy('room.id', 'ASC');
+  if (query.branchId !== undefined) qb.andWhere('room.branchId = :branchId', { branchId: query.branchId });
 
-  const rooms = await roomRepository.find({
-    where,
-    relations: { branch: true },
-    order: { id: 'ASC' },
-  });
+  const rooms = await qb.getMany();
   return rooms.map(toSafeRoom);
 }
 
 export async function getRoomById(id: number): Promise<SafeRoom> {
-  const room = await roomRepository.findOne({ where: { id }, relations: { branch: true } });
+  const room = await roomRepository
+    .createQueryBuilder('room')
+    .innerJoinAndSelect('room.branch', 'branch')
+    .where('room.id = :id', { id })
+    .getOne();
   if (!room) {
     throw new NotFoundError('Room not found');
   }
