@@ -561,6 +561,7 @@ export const swaggerSpec = {
               id: { type: 'integer', example: 5 },
               username: { type: 'string', example: 'mony' },
               fullName: { type: 'string', example: 'Mony Heng' },
+              tel: { type: 'string', nullable: true, example: '012345678' },
             },
           },
           slot: {
