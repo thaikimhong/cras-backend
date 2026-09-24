@@ -187,4 +187,41 @@ describe('Auth API — register', () => {
     });
     expect(reclaim.status).toBe(409);
   });
+
+  it('only lets one of two concurrent registrations claim the same guest phone, and the winner keeps their own credentials', async () => {
+    const slotId = await createTempSlot('09:20', '09:40');
+    const guestTel = '091100077';
+
+    const guestBooking = await request(app).post(BOOKINGS_API).send({ slotId, guestName: 'Race Guest', guestPhone: guestTel });
+    expect(guestBooking.status).toBe(201);
+    createdBookingIds.push(guestBooking.body.data.id);
+
+    const [resA, resB] = await Promise.all([
+      request(app).post(`${AUTH_API}/register`).send({ username: `${TEST_PREFIX}racerA`, password: 'PasswordA1!', fullName: 'Racer A', tel: guestTel }),
+      request(app).post(`${AUTH_API}/register`).send({ username: `${TEST_PREFIX}racerB`, password: 'PasswordB1!', fullName: 'Racer B', tel: guestTel }),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort();
+    expect(statuses).toEqual([201, 409]);
+
+    const winner = resA.status === 201 ? { res: resA, username: `${TEST_PREFIX}racerA`, password: 'PasswordA1!' } : { res: resB, username: `${TEST_PREFIX}racerB`, password: 'PasswordB1!' };
+
+    // The winner's own submitted credentials must still work — not silently
+    // overwritten by the loser's request racing the same row.
+    const login = await request(app).post(`${AUTH_API}/login`).send({ username: winner.username, password: winner.password });
+    expect(login.status).toBe(200);
+    expect(login.body.data.user.id).toBe(winner.res.body.data.user.id);
+  });
+
+  it('rejects a duplicate username with 409 even when two registrations race for it', async () => {
+    const sharedUsername = `${TEST_PREFIX}sameuser`;
+
+    const [resA, resB] = await Promise.all([
+      request(app).post(`${AUTH_API}/register`).send({ username: sharedUsername, password: 'Passw0rd!', fullName: 'First', tel: '091100081' }),
+      request(app).post(`${AUTH_API}/register`).send({ username: sharedUsername, password: 'Passw0rd!', fullName: 'Second', tel: '091100082' }),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort();
+    expect(statuses).toEqual([201, 409]);
+  });
 });
