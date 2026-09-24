@@ -159,6 +159,7 @@ async function findOrCreateGuestPatient(
     tel: guestPhone,
     roleId: patientRole.id,
     isActive: true,
+    isGuest: true,
   });
   const saved = await userRepo.save(guest);
   return saved.id;

@@ -1,8 +1,10 @@
 import { AppDataSource } from '../config/data-source';
 import { User } from '../entities/user.entity';
-import { comparePassword } from '../utils/password';
+import { Role } from '../entities/role.entity';
+import { comparePassword, hashPassword } from '../utils/password';
 import { signAccessToken } from '../utils/jwt';
-import { UnauthorizedError } from '../utils/errors';
+import { BadRequestError, ConflictError, UnauthorizedError } from '../utils/errors';
+import { RegisterDto } from '../validation/auth.validation';
 
 const userRepository = AppDataSource.getRepository(User);
 
@@ -35,14 +37,12 @@ export async function login(username: string, password: string): Promise<LoginRe
     throw new UnauthorizedError(INVALID_CREDENTIALS_MESSAGE);
   }
 
-  const accessToken = signAccessToken({
-    sub: user.id,
-    username: user.username,
-    role: user.role.name,
-  });
+  return toLoginResult(user);
+}
 
+function toLoginResult(user: User): LoginResult {
   return {
-    accessToken,
+    accessToken: signAccessToken({ sub: user.id, username: user.username, role: user.role.name }),
     user: {
       id: user.id,
       username: user.username,
@@ -52,4 +52,55 @@ export async function login(username: string, password: string): Promise<LoginRe
       departmentId: user.departmentId,
     },
   };
+}
+
+/**
+ * Self-registers a patient account. A phone number that already belongs to
+ * an unclaimed guest-booking record (see findOrCreateGuestPatient) is
+ * "claimed" — real credentials are attached to that same row so past guest
+ * bookings stay attached to the new account, instead of creating a
+ * duplicate patient.
+ */
+export async function register(dto: RegisterDto): Promise<LoginResult> {
+  return AppDataSource.transaction(async (manager) => {
+    const userRepo = manager.getRepository(User);
+
+    if (await userRepo.exists({ where: { username: dto.username } })) {
+      throw new ConflictError('Username is already taken');
+    }
+
+    const existingByTel = await userRepo.findOne({ where: { tel: dto.tel }, relations: { role: true } });
+
+    if (existingByTel) {
+      if (existingByTel.role.name !== 'patient' || !existingByTel.isGuest) {
+        throw new ConflictError('This phone number is already registered. Please sign in instead.');
+      }
+      existingByTel.username = dto.username;
+      existingByTel.password = await hashPassword(dto.password);
+      existingByTel.fullName = dto.fullName;
+      existingByTel.email = dto.email ?? existingByTel.email;
+      existingByTel.isGuest = false;
+      const saved = await userRepo.save(existingByTel);
+      return toLoginResult(saved);
+    }
+
+    const patientRole = await manager.getRepository(Role).findOne({ where: { name: 'patient' } });
+    if (!patientRole) {
+      throw new BadRequestError('Patient role is not configured');
+    }
+
+    const created = userRepo.create({
+      username: dto.username,
+      password: await hashPassword(dto.password),
+      fullName: dto.fullName,
+      tel: dto.tel,
+      email: dto.email ?? null,
+      roleId: patientRole.id,
+      isActive: true,
+      isGuest: false,
+    });
+    const saved = await userRepo.save(created);
+    saved.role = patientRole;
+    return toLoginResult(saved);
+  });
 }

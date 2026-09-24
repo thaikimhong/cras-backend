@@ -140,6 +140,23 @@ export const swaggerSpec = {
           },
         },
       },
+      RegisterRequest: {
+        type: 'object',
+        required: ['username', 'password', 'fullName', 'tel'],
+        properties: {
+          username: { type: 'string', minLength: 3, maxLength: 50 },
+          password: { type: 'string', minLength: 6, format: 'password' },
+          fullName: { type: 'string', maxLength: 100 },
+          tel: {
+            type: 'string',
+            minLength: 6,
+            maxLength: 20,
+            description:
+              'Required. If this phone number matches an existing guest-booking record, this registration claims it (past guest bookings become visible under the new account) instead of creating a duplicate patient.',
+          },
+          email: { type: 'string', format: 'email' },
+        },
+      },
       MeResponse: {
         type: 'object',
         properties: {
@@ -885,6 +902,24 @@ export const swaggerSpec = {
           },
           '400': { $ref: '#/components/responses/BadRequest' },
           '401': { $ref: '#/components/responses/Unauthorized' },
+        },
+      },
+    },
+    '/auth/register': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Self-register a patient account (claims a matching guest-booking record by phone, if any)',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/RegisterRequest' } } },
+        },
+        responses: {
+          '201': {
+            description: 'Registration successful',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/LoginResponse' } } },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '409': { $ref: '#/components/responses/Conflict' },
         },
       },
     },

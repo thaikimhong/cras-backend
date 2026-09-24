@@ -46,6 +46,9 @@ export class User {
   @Column({ type: 'boolean', default: true })
   isActive!: boolean;
 
+  @Column({ type: 'boolean', default: false, comment: 'True for an unclaimed guest-booking record; cleared once POST /auth/register attaches real credentials' })
+  isGuest!: boolean;
+
   @Column({ type: 'int' })
   roleId!: number;
 
