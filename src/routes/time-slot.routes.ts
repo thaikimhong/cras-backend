@@ -6,7 +6,7 @@ import {
   listTimeSlots,
   updateTimeSlot,
 } from '../controllers/time-slot.controller';
-import { authenticate } from '../middleware/auth.middleware';
+import { optionalAuthenticate } from '../middleware/auth.middleware';
 import { authorizeRoles } from '../middleware/role.middleware';
 import { validateBody } from '../middleware/validate';
 import { asyncHandler } from '../utils/async-handler';
@@ -14,7 +14,9 @@ import { CreateTimeSlotDto, UpdateTimeSlotDto } from '../validation/time-slot.va
 
 const router = Router();
 
-router.use('/time-slots', authenticate);
+// Browsing slots is public (the patient portal books without an account);
+// creating/editing/deleting a slot still requires staff via authorizeRoles below.
+router.use('/time-slots', optionalAuthenticate);
 
 router.get('/time-slots', asyncHandler(listTimeSlots));
 router.get('/time-slots/:id', asyncHandler(getTimeSlot));

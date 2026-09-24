@@ -106,6 +106,7 @@ describe('Booking API', () => {
         .createQueryBuilder()
         .delete()
         .where('username LIKE :prefix', { prefix: `${TEST_PREFIX}%` })
+        .orWhere('tel LIKE :guestTelPrefix', { guestTelPrefix: '0900%' })
         .execute();
       await AppDataSource.getRepository(Room)
         .createQueryBuilder()
@@ -124,8 +125,13 @@ describe('Booking API', () => {
 
   // ---------- Authorization ----------
 
-  it('rejects an unauthenticated create request', async () => {
+  it('rejects an anonymous create request with no guest details (400)', async () => {
     const res = await request(app).post(BOOKINGS_API).send({ slotId: 1 });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects listing bookings without authentication (401)', async () => {
+    const res = await request(app).get(BOOKINGS_API);
     expect(res.status).toBe(401);
   });
 
@@ -182,6 +188,46 @@ describe('Booking API', () => {
     const slotId = await createTempSlot('09:20', '09:40', '2026-11-02');
     const res = await staffBook(adminToken, { slotId, patientId: 999999 });
     expect(res.status).toBe(404);
+  });
+
+  // ---------- Guest booking (portal, no account) ----------
+
+  const GUEST_TEL_PREFIX = '0900';
+
+  it('allows an anonymous guest to create a booking with guestName/guestPhone', async () => {
+    const slotId = await createTempSlot('07:00', '07:20', '2026-11-02');
+    const res = await request(app)
+      .post(BOOKINGS_API)
+      .send({ slotId, guestName: 'Walk-in Guest', guestPhone: `${GUEST_TEL_PREFIX}000001`, guestEmail: 'guest1@example.com' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.status).toBe('confirmed');
+    expect(res.body.data.patient.fullName).toBe('Walk-in Guest');
+    createdBookingIds.push(res.body.data.id);
+  });
+
+  it('rejects a guest booking missing guestPhone (400)', async () => {
+    const slotId = await createTempSlot('07:20', '07:40', '2026-11-02');
+    const res = await request(app).post(BOOKINGS_API).send({ slotId, guestName: 'No Phone Guest' });
+    expect(res.status).toBe(400);
+  });
+
+  it('reuses the same guest patient record for a repeat guestPhone', async () => {
+    const phone = `${GUEST_TEL_PREFIX}000002`;
+    const slotA = await createTempSlot('07:40', '08:00', '2026-11-02');
+    const first = await request(app)
+      .post(BOOKINGS_API)
+      .send({ slotId: slotA, guestName: 'Repeat Guest', guestPhone: phone });
+    expect(first.status).toBe(201);
+    createdBookingIds.push(first.body.data.id);
+
+    const slotB = await createTempSlot('09:40', '10:00', '2026-11-02');
+    const second = await request(app)
+      .post(BOOKINGS_API)
+      .send({ slotId: slotB, guestName: 'Repeat Guest', guestPhone: phone });
+    expect(second.status).toBe(201);
+    createdBookingIds.push(second.body.data.id);
+
+    expect(second.body.data.patient.id).toBe(first.body.data.patient.id);
   });
 
   it('allows admin and receptionist to list bookings', async () => {

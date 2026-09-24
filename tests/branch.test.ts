@@ -32,14 +32,14 @@ describe('Branch API', () => {
     }
   });
 
-  it('rejects unauthenticated requests', async () => {
+  it('allows an anonymous request to browse branches (public portal)', async () => {
     const res = await request(app).get(API);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a non-admin user', async () => {
+  it('allows a non-admin user to browse branches too', async () => {
     const res = await request(app).get(API).set('Authorization', `Bearer ${patientToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   it('lists branches for an admin, including the seeded Kimhong Clinic', async () => {

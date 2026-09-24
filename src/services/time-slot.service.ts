@@ -13,7 +13,9 @@ const bookingRepository = AppDataSource.getRepository(Booking);
 export interface SafeTimeSlot {
   id: number;
   doctor: { id: number; username: string; fullName: string };
+  department: { id: number; name: string } | null;
   room: { id: number; roomNumber: string; branchId: number };
+  branch: { id: number; name: string };
   appointmentDate: string;
   startTime: string;
   endTime: string;
@@ -36,7 +38,7 @@ function assertValidTimeRange(startTime: string, endTime: string): void {
 async function toSafeTimeSlot(id: number): Promise<SafeTimeSlot> {
   const slot = await timeSlotRepository.findOne({
     where: { id },
-    relations: { doctor: true, room: true, createdByUser: true },
+    relations: { doctor: { department: true }, room: { branch: true }, createdByUser: true },
   });
   if (!slot) {
     throw new NotFoundError('Time slot not found');
@@ -44,7 +46,9 @@ async function toSafeTimeSlot(id: number): Promise<SafeTimeSlot> {
   return {
     id: slot.id,
     doctor: { id: slot.doctor.id, username: slot.doctor.username, fullName: slot.doctor.fullName },
+    department: slot.doctor.department ? { id: slot.doctor.department.id, name: slot.doctor.department.name } : null,
     room: { id: slot.room.id, roomNumber: slot.room.roomNumber, branchId: slot.room.branchId },
+    branch: { id: slot.room.branch.id, name: slot.room.branch.name },
     appointmentDate: slot.appointmentDate,
     startTime: slot.startTime,
     endTime: slot.endTime,
@@ -127,7 +131,9 @@ export async function listTimeSlots(query: ListTimeSlotsQuery): Promise<SafeTime
   const qb = timeSlotRepository
     .createQueryBuilder('slot')
     .leftJoinAndSelect('slot.doctor', 'doctor')
+    .leftJoinAndSelect('doctor.department', 'department')
     .leftJoinAndSelect('slot.room', 'room')
+    .leftJoinAndSelect('room.branch', 'branch')
     .leftJoinAndSelect('slot.createdByUser', 'createdByUser')
     .orderBy('slot.appointmentDate', 'ASC')
     .addOrderBy('slot.startTime', 'ASC');
@@ -156,7 +162,9 @@ export async function listTimeSlots(query: ListTimeSlotsQuery): Promise<SafeTime
   return slots.map((slot) => ({
     id: slot.id,
     doctor: { id: slot.doctor.id, username: slot.doctor.username, fullName: slot.doctor.fullName },
+    department: slot.doctor.department ? { id: slot.doctor.department.id, name: slot.doctor.department.name } : null,
     room: { id: slot.room.id, roomNumber: slot.room.roomNumber, branchId: slot.room.branchId },
+    branch: { id: slot.room.branch.id, name: slot.room.branch.name },
     appointmentDate: slot.appointmentDate,
     startTime: slot.startTime,
     endTime: slot.endTime,

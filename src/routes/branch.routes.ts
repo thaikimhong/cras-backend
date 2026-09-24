@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { createBranch, getBranch, listBranches, updateBranch } from '../controllers/branch.controller';
-import { authenticate } from '../middleware/auth.middleware';
+import { optionalAuthenticate } from '../middleware/auth.middleware';
 import { authorizeRoles } from '../middleware/role.middleware';
 import { validateBody } from '../middleware/validate';
 import { asyncHandler } from '../utils/async-handler';
@@ -8,11 +8,13 @@ import { CreateBranchDto, UpdateBranchDto } from '../validation/branch.validatio
 
 const router = Router();
 
-router.use('/branches', authenticate, authorizeRoles('admin'));
+// Browsing branches is public (the patient portal needs it to build a
+// branch picker before booking); creating/editing a branch stays admin-only.
+router.use('/branches', optionalAuthenticate);
 
 router.get('/branches', asyncHandler(listBranches));
 router.get('/branches/:id', asyncHandler(getBranch));
-router.post('/branches', validateBody(CreateBranchDto), asyncHandler(createBranch));
-router.put('/branches/:id', validateBody(UpdateBranchDto), asyncHandler(updateBranch));
+router.post('/branches', authorizeRoles('admin'), validateBody(CreateBranchDto), asyncHandler(createBranch));
+router.put('/branches/:id', authorizeRoles('admin'), validateBody(UpdateBranchDto), asyncHandler(updateBranch));
 
 export default router;

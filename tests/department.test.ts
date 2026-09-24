@@ -32,14 +32,14 @@ describe('Department API', () => {
     }
   });
 
-  it('rejects unauthenticated requests', async () => {
+  it('allows an anonymous request to browse departments (public portal)', async () => {
     const res = await request(app).get(API);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a non-admin user (doctor)', async () => {
+  it('allows a non-admin user (doctor) to browse departments too', async () => {
     const res = await request(app).get(API).set('Authorization', `Bearer ${doctorToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   it('lists departments for an admin, including seeded General Medicine', async () => {

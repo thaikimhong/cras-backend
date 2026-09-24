@@ -63,9 +63,9 @@ describe('Doctor API', () => {
 
   // ---------- Authorization ----------
 
-  it('rejects unauthenticated requests', async () => {
+  it('allows an anonymous request to browse doctors (public portal)', async () => {
     const res = await request(app).get(DOCTORS_API);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
   });
 
   it('allows a receptionist to read doctors (needed to create time slots)', async () => {
@@ -95,14 +95,14 @@ describe('Doctor API', () => {
     expect(status.status).toBe(403);
   });
 
-  it('rejects a doctor', async () => {
+  it('allows a signed-in doctor to browse doctors too', async () => {
     const res = await request(app).get(DOCTORS_API).set('Authorization', `Bearer ${doctorToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
-  it('rejects a patient', async () => {
+  it('allows a signed-in patient to browse doctors too', async () => {
     const res = await request(app).get(DOCTORS_API).set('Authorization', `Bearer ${patientToken}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   // ---------- GET ----------

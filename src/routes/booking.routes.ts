@@ -8,7 +8,7 @@ import {
   listBookings,
   markNoShow,
 } from '../controllers/booking.controller';
-import { authenticate } from '../middleware/auth.middleware';
+import { optionalAuthenticate } from '../middleware/auth.middleware';
 import { authorizeRoles } from '../middleware/role.middleware';
 import { validateBody } from '../middleware/validate';
 import { asyncHandler } from '../utils/async-handler';
@@ -16,17 +16,18 @@ import { CreateBookingDto } from '../validation/booking.validation';
 
 const router = Router();
 
-router.use('/bookings', authenticate);
+// Creating a booking is reachable without an account (the patient portal
+// books guests directly); every other booking action still requires a
+// signed-in caller, enforced per-route below via authorizeRoles.
+router.use('/bookings', optionalAuthenticate);
 
 router.get('/bookings', authorizeRoles('patient', 'doctor', 'admin', 'receptionist'), asyncHandler(listBookings));
 router.get('/bookings/:id', authorizeRoles('patient', 'doctor', 'admin', 'receptionist'), asyncHandler(getBooking));
 
-router.post(
-  '/bookings',
-  authorizeRoles('patient', 'admin', 'receptionist'),
-  validateBody(CreateBookingDto),
-  asyncHandler(createBooking),
-);
+// No authorizeRoles here: an anonymous guest must be able to create a
+// booking too. The role check for signed-in callers happens inside the
+// controller, since authorizeRoles would reject a request with no req.user.
+router.post('/bookings', validateBody(CreateBookingDto), asyncHandler(createBooking));
 
 router.put(
   '/bookings/:id/cancel',

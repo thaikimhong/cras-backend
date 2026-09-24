@@ -1,9 +1,12 @@
+import crypto from 'crypto';
 import { EntityManager } from 'typeorm';
 import { AppDataSource } from '../config/data-source';
 import { Booking, BookingStatus } from '../entities/booking.entity';
+import { Role } from '../entities/role.entity';
 import { TimeSlot } from '../entities/time-slot.entity';
 import { User } from '../entities/user.entity';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
+import { hashPassword } from '../utils/password';
 import { CreateBookingDto } from '../validation/booking.validation';
 
 const bookingRepository = AppDataSource.getRepository(Booking);
@@ -114,11 +117,65 @@ function assertTransition(current: BookingStatus, target: BookingStatus): void {
   }
 }
 
+/**
+ * Finds an existing guest-created patient by phone number, or creates one.
+ * Lets guests book without registering: the account is a real `patient`
+ * user underneath (so staff-side tooling needs no special-casing), just
+ * never given credentials the guest knows — that only happens later if a
+ * real registration API is added and they claim the account.
+ */
+async function findOrCreateGuestPatient(
+  manager: EntityManager,
+  guestName: string,
+  guestPhone: string,
+  guestEmail: string | null,
+): Promise<number> {
+  const userRepo = manager.getRepository(User);
+
+  const existing = await userRepo.findOne({ where: { tel: guestPhone }, relations: { role: true } });
+  if (existing) {
+    if (existing.role.name !== 'patient') {
+      throw new BadRequestError('This phone number is already registered to a staff account');
+    }
+    return existing.id;
+  }
+
+  const patientRole = await manager.getRepository(Role).findOne({ where: { name: 'patient' } });
+  if (!patientRole) {
+    throw new BadRequestError('Patient role is not configured');
+  }
+
+  const digits = guestPhone.replace(/\D/g, '');
+  let username = `guest${digits}`;
+  if (await userRepo.exists({ where: { username } })) {
+    username = `guest${digits}-${crypto.randomInt(1000, 9999)}`;
+  }
+
+  const guest = userRepo.create({
+    username,
+    password: await hashPassword(crypto.randomBytes(24).toString('hex')),
+    fullName: guestName,
+    email: guestEmail,
+    tel: guestPhone,
+    roleId: patientRole.id,
+    isActive: true,
+  });
+  const saved = await userRepo.save(guest);
+  return saved.id;
+}
+
 async function resolveBookingPatient(
   manager: EntityManager,
   dto: CreateBookingDto,
-  requester: Requester,
+  requester: Requester | null,
 ): Promise<number> {
+  if (!requester) {
+    if (!dto.guestName || !dto.guestPhone) {
+      throw new BadRequestError('guestName and guestPhone are required to book without an account');
+    }
+    return findOrCreateGuestPatient(manager, dto.guestName, dto.guestPhone, dto.guestEmail ?? null);
+  }
+
   if (requester.role === 'patient') {
     if (dto.patientId !== undefined) {
       throw new BadRequestError('patientId cannot be specified when booking for yourself');
@@ -144,7 +201,7 @@ async function resolveBookingPatient(
   return patient.id;
 }
 
-export async function createBooking(dto: CreateBookingDto, requester: Requester): Promise<SafeBooking> {
+export async function createBooking(dto: CreateBookingDto, requester: Requester | null): Promise<SafeBooking> {
   return AppDataSource.transaction(async (manager) => {
     const timeSlotRepo = manager.getRepository(TimeSlot);
     const bookingRepo = manager.getRepository(Booking);
